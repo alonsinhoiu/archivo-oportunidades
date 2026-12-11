@@ -135,10 +135,16 @@ export function updateProfile(store: ArchiveStore, owner: string, profile: Profi
 export async function makeDraft(store: ArchiveStore, owner: string, id: string, language: "es" | "pt") {
   const state = await store.get(owner);
   const entry = requireEntry(state.entries, id);
-  if (entry.kind !== "job") throw new Error("Selecciona una vacante para preparar un correo de postulación.");
-  const fallback = language === "pt"
-    ? "Olá, " + (entry.contactName?.split(" ")[0] ?? "tudo bem") + ". Sou " + state.profile.name + " e vi a vaga de " + entry.title + ".\nTenho interesse em conhecer melhor o processo e posso encaminhar meu currículo.\nObrigado,\n" + state.profile.name
-    : "Hola, " + (entry.contactName?.split(" ")[0] ?? "¿cómo están?") + ". Soy " + state.profile.name + " y vi la vacante de " + entry.title + ".\nMe interesa conocer mejor el proceso y puedo enviar mi currículum.\nGracias,\n" + state.profile.name;
+  if (entry.kind !== "job" && entry.kind !== "signal") {
+    throw new Error("Selecciona una vacante o startup para preparar un correo.");
+  }
+  const fallback = entry.kind === "signal"
+    ? (language === "pt"
+      ? "Olá, equipe da " + (entry.organization ?? "startup") + ". Sou " + state.profile.name + " e acompanhei o destaque recente sobre vocês (" + entry.title + ").\nTenho interesse em conversar sobre possíveis oportunidades de colaboração e posso enviar meu currículo.\nObrigado,\n" + state.profile.name
+      : "Hola, equipo de " + (entry.organization ?? "la startup") + ". Soy " + state.profile.name + " y vi la noticia reciente sobre ustedes (" + entry.title + ").\nMe interesa conversar sobre posibles oportunidades de colaboración y puedo enviar mi currículum.\nGracias,\n" + state.profile.name)
+    : (language === "pt"
+      ? "Olá, " + (entry.contactName?.split(" ")[0] ?? "tudo bem") + ". Sou " + state.profile.name + " e vi a vaga de " + entry.title + ".\nTenho interesse em conhecer melhor o processo e posso encaminhar meu currículo.\nObrigado,\n" + state.profile.name
+      : "Hola, " + (entry.contactName?.split(" ")[0] ?? "¿cómo están?") + ". Soy " + state.profile.name + " y vi la vacante de " + entry.title + ".\nMe interesa conocer mejor el proceso y puedo enviar mi currículum.\nGracias,\n" + state.profile.name);
   const content = await draftWithMeta(state.profile, entry, language).catch(() => null);
   await updateEntry(store, owner, id, { draft: content ?? fallback });
   return { draft: content ?? fallback, provider: content ? "Meta" : "Plantilla editable", category: categoryLabels[entry.category] };

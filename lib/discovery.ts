@@ -3,7 +3,7 @@ import { publicUrl, urlIdentity, type Observation, type SourceResult, type State
 import { extractCandidate, metaKey, searchCited, searchCitedRich } from "./meta";
 import { getPublicPage, NonPublicTargetError } from "./public-fetch";
 import { blankObservation } from "./reconcile";
-import { accorPostingLinks, accorSearch, chileTrabajosLinks, chileTrabajosPages, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, psychologyPattern, seasonalPattern, urls } from "./sources";
+import { accorPostingLinks, accorSearch, chileTrabajosLinks, chileTrabajosPages, parseAccorPosting, contextualEvidence, extractMetaDescription, extractPublicEmail, extractStartupWebsite, findStartupSubpages, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, parseVagasListing, psychologyPattern, seasonalPattern, urls, vagasPages } from "./sources";
 
 type FetchPage = typeof getPublicPage;
 export type Source = { id: string; label: string; minutes: number; scope: "fast" | "standard" | "broad"; available?: () => boolean; collect: (at: string, fetchPage: FetchPage, state: State) => Promise<Observation[]> };
@@ -173,11 +173,83 @@ export const sources: Source[] = [
   },
   {
     id: "startups-rss", label: "Señales de startups · LatamList y Startups.com.br", minutes: 720, scope: "broad",
-    async collect(at, fetchPage) {
-      return collected([urls.latamList, urls.startupsBr].map(async url => {
+    async collect(at, fetchPage, state) {
+      const base = await collected([urls.latamList, urls.startupsBr].map(async url => {
         const page = await fetchPage(url);
         return parseStartupFeed(page.text, page.url, at);
       }));
+      const byExt = new Map(state.entries.filter(e => e.externalId).map(e => [e.externalId!, e]));
+      const byUrl = new Map(state.entries.map(e => [e.canonicalUrl, e]));
+      const needsEnrich = (item: Observation) => {
+        const existing = (item.externalId && byExt.get(item.externalId)) || byUrl.get(item.canonicalUrl);
+        return !existing || (!existing.contact && !existing.evidence.some(ev => ev.role === "official"));
+      };
+      const targets = new Set(base.filter(needsEnrich).slice(0, 6).map(i => i.canonicalUrl));
+      const enriched = await Promise.all(base.map(async item => {
+        if (!targets.has(item.canonicalUrl)) return item;
+        try {
+          const article = await fetchPage(item.canonicalUrl);
+          const site = extractStartupWebsite(article.text, article.url);
+          if (!site) return item;
+          try {
+            const home = await fetchPage(site);
+            const metaDesc = extractMetaDescription(home.text);
+            let email = extractPublicEmail(home.text);
+            if (!email) {
+              const subUrl = findStartupSubpages(home.text, home.url, 1)[0];
+              if (subUrl) {
+                try {
+                  const sub = await fetchPage(subUrl);
+                  email = extractPublicEmail(sub.text);
+                } catch {}
+              }
+            }
+            return {
+              ...item,
+              actionUrl: home.url,
+              summary: metaDesc ?? item.summary,
+              contact: email ?? item.contact,
+              evidence: [
+                ...item.evidence,
+                { url: home.url, title: (item.organization ?? "Startup") + " · Sitio oficial", role: "official" as const, checkedAt: at },
+              ],
+              followups: email ? item.followups : ["Sitio oficial verificado sin correo público visible; contactar vía web."],
+            };
+          } catch {
+            return {
+              ...item,
+              actionUrl: site,
+              followups: [`Sitio oficial detectado (${site}), pero no respondió al verificar.`],
+            };
+          }
+        } catch {
+          return item;
+        }
+      }));
+      return enriched;
+    },
+  },
+  {
+    id: "vagas-br", label: "Temporada en Brasil · Vagas.com.br", minutes: 60, scope: "standard",
+    async collect(at, fetchPage) {
+      const results: Observation[] = [];
+      const seen = new Set<string>();
+      let succeeded = 0;
+      for (const listUrl of vagasPages) {
+        try {
+          const page = await fetchPage(listUrl);
+          succeeded += 1;
+          for (const item of parseVagasListing(page.text, page.url, at)) {
+            const key = item.externalId ?? item.canonicalUrl;
+            if (!seen.has(key)) {
+              seen.add(key);
+              results.push(item);
+            }
+          }
+        } catch {}
+      }
+      if (!succeeded) throw new Error("Vagas.com.br no respondió en ninguna de las búsquedas.");
+      return results;
     },
   },
   {

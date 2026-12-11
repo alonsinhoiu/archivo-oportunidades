@@ -7,7 +7,7 @@ export function blankObservation(url: string): Observation {
     organization: null, location: null, modality: null, language: null, summary: null, requirements: [],
     eligibilityNotes: null, excludedResidences: [], requiredResidences: [], verification: "pending",
     publishedAt: null, closesAt: null, deadlineText: null, actionUrl: null, externalId: null,
-    contact: null, contactName: null, evidence: [], followups: [],
+    salary: null, contact: null, contactName: null, evidence: [], followups: [],
   };
 }
 

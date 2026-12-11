@@ -40,6 +40,7 @@ export type Observation = {
   canonicalUrl: string;
   actionUrl: string | null;
   externalId: string | null;
+  salary?: string | null;
   contact: string | null;
   contactName: string | null;
   kind: "job" | "event" | "signal" | "unknown";
@@ -110,7 +111,7 @@ export function statusOf(entry: Observation, now = new Date()) {
   if (entry.verification === "confirmed" && entry.closesAt && Date.parse(entry.closesAt) <= +now) return "closed";
   if (entry.verification === "announced") return "announced";
   if (entry.verification === "confirmed") {
-    if ((entry.externalId?.startsWith("getonbrd:") || entry.externalId?.startsWith("accor:") || entry.externalId?.startsWith("chiletrabajos:"))) {
+    if ((entry.externalId?.startsWith("getonbrd:") || entry.externalId?.startsWith("accor:") || entry.externalId?.startsWith("chiletrabajos:") || entry.externalId?.startsWith("vagas:"))) {
       const check = entry.evidence.find(source => source.role === "official");
       if (!check || +now - Date.parse(check.checkedAt) >= 86_400_000) return "pending";
     }
@@ -149,4 +150,61 @@ export function formatDate(value: string | null, timezone = "America/Santiago") 
   return new Intl.DateTimeFormat("es-CL", {
     dateStyle: "medium", timeStyle: "short", timeZone: timezone,
   }).format(new Date(value)).replace(",", " ·");
+}
+
+export const defaultFxRates = { BRL: 5.71, CLP: 1024 } as const;
+
+export function formatSalary(
+  min: number | null,
+  max: number | null,
+  currency: string | null,
+  rates: { BRL: number; CLP: number } = defaultFxRates,
+): string | null {
+  const cur = (currency ?? "").trim().toUpperCase();
+  const validMin = min !== null && Number.isFinite(min) && min > 0 ? min : null;
+  const validMax = max !== null && Number.isFinite(max) && max > 0 ? max : null;
+  if (validMin === null && validMax === null) return null;
+  const low = validMin ?? validMax!;
+  const high = validMax !== null && validMax > low ? validMax : null;
+  const round = (n: number) => Math.round(n).toLocaleString("en-US");
+  if (cur === "USD") {
+    return high ? `US$${round(low)}–$${round(high)}/mes` : `US$${round(low)}/mes`;
+  }
+  if (cur === "BRL") {
+    const rate = rates.BRL > 0 ? rates.BRL : defaultFxRates.BRL;
+    const usdLow = Math.round(low / rate);
+    const usdHigh = high ? Math.round(high / rate) : null;
+    const brl = (n: number) => Math.round(n).toLocaleString("es-CL");
+    const brlStr = high ? `R$${brl(low)}–${brl(high)}` : `R$${brl(low)}`;
+    const usdStr = usdHigh ? `~US$${round(usdLow)}–$${round(usdHigh)}` : `~US$${round(usdLow)}`;
+    return `${brlStr} (${usdStr}/mes)`;
+  }
+  if (cur === "CLP") {
+    const rate = rates.CLP > 0 ? rates.CLP : defaultFxRates.CLP;
+    const usdLow = Math.round(low / rate);
+    const usdHigh = high ? Math.round(high / rate) : null;
+    const clp = (n: number) => Math.round(n).toLocaleString("es-CL");
+    const clpStr = high ? `$${clp(low)}–$${clp(high)} CLP` : `$${clp(low)} CLP`;
+    const usdStr = usdHigh ? `~US$${round(usdLow)}–$${round(usdHigh)}` : `~US$${round(usdLow)}`;
+    return `${clpStr} (${usdStr}/mes)`;
+  }
+  if (!cur) return null;
+  return high ? `${cur} ${round(low)}–${round(high)}` : `${cur} ${round(low)}`;
+}
+
+export function cityOf(location: string | null): string | null {
+  if (!location) return null;
+  const first = location.split(",")[0]?.trim() ?? "";
+  if (!first) return null;
+  const lower = first.toLowerCase();
+  if (/^(brasil|brazil|chile|en l[ií]nea|remoto|remote|por confirmar|online|h[ií]brido|latam|global|anywhere)$/.test(lower)) return null;
+  if (first === first.toUpperCase() && /[A-ZÁÉÍÓÚÑÃÕÇ]/.test(first)) {
+    const minor = new Set(["de", "da", "do", "das", "dos", "del", "la", "el", "los", "las", "e", "em", "en"]);
+    return first
+      .toLowerCase()
+      .split(/\s+/)
+      .map((w, i) => (i > 0 && minor.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+      .join(" ");
+  }
+  return first;
 }

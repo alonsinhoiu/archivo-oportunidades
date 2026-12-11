@@ -1,5 +1,7 @@
 "use client";
 
+import { cityOf } from "../lib/domain";
+
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { canShare, categories, categoryLabels, decisionLabels, eligibilityOf, formatDate, statusLabels, statusOf, type Category, type Entry, type Profile, type State } from "../lib/domain";
@@ -79,6 +81,7 @@ function sourceLabel(entry: Entry) {
   if (id.startsWith("chiletrabajos:")) return "ChileTrabajos";
   if (id.startsWith("devpost:")) return "Devpost";
   if (id.startsWith("accor:")) return "Accor";
+  if (id.startsWith("vagas:")) return "Vagas.com.br";
   if (id.startsWith("mlh:")) return "MLH";
   if (id.startsWith("rss:latamlist.com:")) return "LatamList";
   if (id.startsWith("rss:startups.com.br:")) return "Startups.com.br";
@@ -95,7 +98,7 @@ function EntryTable({ entries, selected, select, residence, now }: { entries: En
       const src = sourceLabel(entry);
       const showSrc = src && !(entry.organization ?? "").toLowerCase().includes(src.toLowerCase());
       return <tr key={entry.id} className={entry.id === selected ? "selected-row" : ""}>
-        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], showSrc ? src : null].filter(Boolean).join(" · ")}</small></td>
+        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], showSrc ? src : null, entry.salary, entry.kind === "signal" ? entry.contact : null].filter(Boolean).join(" · ")}</small></td>
         <td>{entry.location ?? "Por confirmar"}{entry.modality && <small>{entry.modality}</small>}</td>
         <td>{entry.language ?? "Por confirmar"}</td>
         <td><span className={"tag " + status}>{statusLabels[status]}</span>
@@ -118,6 +121,7 @@ export default function Workspace() {
   const [tab, setTab] = useState("all");
   const [query, setQuery] = useState("");
   const [country, setCountry] = useState("");
+  const [city, setCity] = useState("");
   const [language, setLanguage] = useState("");
   const [mode, setMode] = useState("");
   const [statusFilter, setStatusFilter] = useState<"" | "open" | "pending" | "announced" | "closed">("");
@@ -178,6 +182,7 @@ export default function Workspace() {
   function clearFilters() {
     setQuery("");
     setCountry("");
+    setCity("");
     setLanguage("");
     setMode("");
     setStatusFilter("");
@@ -208,11 +213,21 @@ export default function Workspace() {
     if (view === "inbox" && category !== "all") return entry.category === category;
     return false;
   });
-  const hasActiveFilters = Boolean(query.trim() || country || language || mode || statusFilter || hideIncompatible || recent || sortBy !== "newest");
+  const cityCounts = new Map<string, number>();
+  for (const entry of baseEntries) {
+    if (country && !(entry.location ?? "").toLowerCase().includes(country)) continue;
+    const itemCity = cityOf(entry.location);
+    if (itemCity) cityCounts.set(itemCity, (cityCounts.get(itemCity) ?? 0) + 1);
+  }
+  const cityOptions = [...cityCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"))
+    .map(([name]) => name);
+  const hasActiveFilters = Boolean(query.trim() || country || city || language || mode || statusFilter || hideIncompatible || recent || sortBy !== "newest");
   const results = baseEntries.filter(entry => {
     if (tab === "all" && entry.decision === "dismissed") return false;
     if (tab !== "all" && tab !== entry.decision) return false;
     if (country && !(entry.location ?? "").toLowerCase().includes(country)) return false;
+    if (city && cityOf(entry.location) !== city) return false;
     if (language && !(entry.language ?? "").toLowerCase().includes(language)) return false;
     if (mode && !(entry.modality ?? "").toLowerCase().includes(mode)) return false;
     if (statusFilter && statusOf(entry, nowDate) !== statusFilter) return false;
@@ -282,7 +297,8 @@ export default function Workspace() {
             })}</div>
             <div className="filters">
               <input aria-label="Buscar un cargo, empresa o ciudad" placeholder="Buscar un cargo, empresa o ciudad" value={query} onChange={e => setQuery(e.target.value)} />
-              <select aria-label="País" value={country} onChange={e => setCountry(e.target.value)}><option value="">País</option><option value="chile">Chile</option><option value="brasil">Brasil</option></select>
+              <select aria-label="País" value={country} onChange={e => { setCountry(e.target.value); setCity(""); }}><option value="">País</option><option value="chile">Chile</option><option value="brasil">Brasil</option></select>
+              <select aria-label="Ciudad" value={city} onChange={e => setCity(e.target.value)}><option value="">Ciudad</option>{cityOptions.map(item => <option key={item} value={item}>{item}</option>)}</select>
               <select aria-label="Idioma" value={language} onChange={e => setLanguage(e.target.value)}><option value="">Idioma</option><option value="español">Español</option><option value="portugués">Portugués</option></select>
               <select aria-label="Modalidad" value={mode} onChange={e => setMode(e.target.value)}><option value="">Modalidad</option><option value="presencial">Presencial</option><option value="remoto">Remoto</option><option value="híbrido">Híbrida</option></select>
               <select aria-label="Vigencia" value={statusFilter} onChange={e => setStatusFilter(e.target.value as typeof statusFilter)}><option value="">Vigencia</option><option value="open">Abiertas</option><option value="pending">Por verificar</option><option value="announced">Edición anunciada</option><option value="closed">Cerradas</option></select>

@@ -39,6 +39,7 @@ export function EntryDetail({ entry, profile, now, busy, act, close }: { entry: 
       <dl className="dates">
         <dt>Detectada</dt><dd>{formatDate(entry.detectedAt)}</dd>
         {entry.publishedAt && <><dt>Publicado</dt><dd>{entry.publishedAt.length === 10 ? entry.publishedAt : formatDate(entry.publishedAt)}</dd></>}
+        {entry.salary && <><dt>Sueldo</dt><dd>{entry.salary}</dd></>}
         <dt>Cierre</dt><dd>{entry.deadlineText ?? formatDate(entry.closesAt)}</dd>
       </dl>
       <ul className="sources-list">{entry.evidence.map(e => <li key={e.url}><a href={e.url} target="_blank" rel="noreferrer">{e.title}</a> <span className="muted">· {e.role === "official" ? "Oficial" : e.role === "context" ? "Contexto" : "Enlace añadido"}</span></li>)}</ul>
@@ -53,8 +54,8 @@ export function EntryDetail({ entry, profile, now, busy, act, close }: { entry: 
       <section><h3>Estado y notas privadas</h3>
       <label>Estado<select value={decision} onChange={e => setDecision(e.target.value as Decision)}>{decisions.map(item => <option key={item} value={item}>{decisionLabels[item]}</option>)}</select></label>
       <label>Nota privada<textarea rows={3} value={note} onChange={e => setNote(e.target.value)} maxLength={3000} /></label></section>
-      {entry.kind === "job" && <section><h3>Correo de postulación</h3>
-        {entry.contact ? <p>{entry.contactName ? entry.contactName + " · " : ""}{entry.contact}</p> : <p className="muted">Correo de postulación sin verificar.</p>}
+      {(entry.kind === "job" || entry.kind === "signal") && <section><h3>{entry.kind === "signal" ? "Contacto con la startup" : "Correo de postulación"}</h3>
+        {entry.contact ? <p>{entry.contactName ? entry.contactName + " · " : ""}{entry.contact}</p> : <p className="muted">{entry.kind === "signal" ? "Correo público de la startup sin verificar." : "Correo de postulación sin verificar."}</p>}
         <div className="actions">
           <label>Idioma del borrador<select value={language} onChange={e => setLanguage(e.target.value as "es" | "pt")}><option value="es">Español</option><option value="pt">Portugués</option></select></label>
           <button type="button" onClick={buildDraft} disabled={busy}>Preparar borrador</button>

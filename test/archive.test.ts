@@ -630,3 +630,158 @@ test("worker Lambda falla explícitamente si faltan AMPLIFY_BACKEND_URL o ARCHIV
     if (prevOwner !== undefined) process.env.ARCHIVE_SCHEDULER_OWNER_ID = prevOwner;
   }
 });
+
+test("formatSalary convierte BRL y CLP a USD aproximado y cityOf normaliza ciudades", async () => {
+  const { cityOf, formatSalary } = await import("../lib/domain");
+  const rates = { BRL: 5.71, CLP: 1024 };
+  const brl = formatSalary(2141.52, null, "BRL", rates);
+  assert.ok(brl && brl.includes("R$2.142") && brl.includes("~US$375/mes"));
+  const clp = formatSalary(950_000, 1_200_000, "CLP", rates);
+  assert.ok(clp && clp.includes("$950.000") && clp.includes("~US$928–$1,172/mes"));
+  assert.equal(formatSalary(3500, 5000, "USD"), "US$3,500–$5,000/mes");
+  assert.equal(formatSalary(null, null, "BRL"), null);
+  assert.equal(formatSalary(0, 0, "USD"), null);
+  assert.equal(cityOf("RIO DE JANEIRO, RIO DE JANEIRO, Brasil"), "Rio de Janeiro");
+  assert.equal(cityOf("São Paulo, SP, Brasil"), "São Paulo");
+  assert.equal(cityOf("Brasil"), null);
+  assert.equal(cityOf("En línea"), null);
+});
+
+test("vagas.com.br extrae vacantes hoteleras con listado HTML, JSON-LD, salario BRL->USD y vigencia 24 h", async () => {
+  const { parsePublicPage, parseVagasListing, vagasLinks } = await import("../lib/sources");
+  const { statusOf } = await import("../lib/domain");
+  const listingHtml = `<html><body><ul><li class="vaga">
+    <a href="/vagas/v2844296/recepcionista-hotel-copacabana">Recepcionista de Hotel</a>
+    <span class="emprVaga">Hotel Azul</span>
+    <span class="data-publicacao">Há 2 dias</span>
+    <div class="detalhes">Descrição: Atendimento bilíngue. Salário fixo de 2.000,00 (CLT).</div>
+    <footer>Rio de Janeiro / RJ A empresa aceita candidaturas</footer>
+  </li></ul></body></html>`;
+  const links = vagasLinks(listingHtml, "https://www.vagas.com.br/vagas-de-hotelaria");
+  assert.deepEqual(links, ["https://www.vagas.com.br/vagas/v2844296/recepcionista-hotel-copacabana"]);
+  const listed = parseVagasListing(listingHtml, "https://www.vagas.com.br/vagas-de-hotelaria", checkedAt);
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].organization, "Hotel Azul");
+  assert.equal(listed[0].location, "Rio de Janeiro, RJ, Brasil");
+  assert.ok(listed[0].salary && listed[0].salary.includes("~US$350/mes"));
+
+  const detailUrl = "https://www.vagas.com.br/vagas/v2844296/recepcionista-hotel-copacabana";
+  const detailHtml = `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: "Recepcionista de Hotel Bilíngue",
+    hiringOrganization: { "@type": "Organization", name: "Hotel Atlântico" },
+    jobLocation: {
+      "@type": "Place",
+      address: { "@type": "PostalAddress", addressLocality: "Rio de Janeiro", addressRegion: "Rio de Janeiro", addressCountry: "BR" },
+    },
+    datePosted: "2026-12-10",
+    description: "Atendimento bilíngue em Copacabana. Salário: 2.141,52 + benefícios.",
+  })}</script></head><body><h1>Recepcionista de Hotel</h1></body></html>`;
+  const obs = parsePublicPage(detailUrl, detailHtml, checkedAt);
+  assert.equal(obs.length, 1);
+  assert.equal(obs[0].category, "seasonal");
+  assert.equal(obs[0].verification, "confirmed");
+  assert.equal(obs[0].externalId, "vagas:v2844296");
+  assert.equal(obs[0].location, "Rio de Janeiro, Brasil");
+  assert.ok(obs[0].salary && obs[0].salary.includes("~US$375/mes"));
+
+  const fakeEntry = {
+    id: "vagas-1",
+    ...obs[0],
+    detectedAt: checkedAt,
+    decision: "inbox" as const,
+    sharedAt: null,
+    notes: "",
+    draft: "",
+    salary: obs[0].salary ?? null,
+    requirements: [],
+    excludedResidences: [],
+    requiredResidences: [],
+    eligibilityNotes: null,
+  };
+  assert.equal(statusOf(fakeEntry, new Date(Date.parse(checkedAt) + 3_600_000)), "open");
+  assert.equal(statusOf(fakeEntry, new Date(Date.parse(checkedAt) + 90_000_000)), "pending");
+});
+
+test("startups-rss enriquece señal con sitio oficial, descripción y correo público real descartando noreply", async () => {
+  const { extractPublicEmail, extractStartupWebsite } = await import("../lib/sources");
+  const { LocalStore } = await import("../lib/storage");
+  const articleHtml = `<html><body><article>
+    <p>A startup <a href="https://www.suridata.com.br/">Suridata</a> captou R$ 3M.</p>
+    <a href="https://www.linkedin.com/company/suridata">LinkedIn</a>
+    <a href="https://latamlist.com/other">Relacionado</a>
+  </article></body></html>`;
+  assert.equal(extractStartupWebsite(articleHtml, "https://latamlist.com/suridata-raises-525k-in-seed-round/"), "https://www.suridata.com.br/");
+
+  const siteHtml = `<html><head><meta name="description" content="Suridata automatiza cobranza B2B en Brasil y Latinoamérica con IA." /></head>
+    <body><footer>noreply@suridata.com.br · privacy@suridata.com.br · <a href="mailto:contato@suridata.com.br">Contato</a></footer></body></html>`;
+  assert.equal(extractPublicEmail(siteHtml), "contato@suridata.com.br");
+
+  const rssXml = `<?xml version="1.0"?><rss><channel><item>
+    <title>Suridata raises $525K in seed round</title>
+    <link>https://latamlist.com/suridata-raises-525k-in-seed-round/</link>
+    <guid>https://latamlist.com/?p=991</guid>
+    <pubDate>Thu, 10 Dec 2026 12:00:00 +0000</pubDate>
+    <description>Suridata raised seed funding in Brazil.</description>
+  </item></channel></rss>`;
+
+  const store = new LocalStore(":memory:");
+  const state = await store.get(owner);
+  const startupSource = sources.find(s => s.id === "startups-rss")!;
+  const items = await startupSource.collect(checkedAt, async target => {
+    if (target.includes("latamlist.com/feed")) return { url: target, text: rssXml, type: "application/xml" };
+    if (target.includes("startups.com.br")) return { url: target, text: "<rss><channel></channel></rss>", type: "application/xml" };
+    if (target.includes("suridata-raises")) return { url: target, text: articleHtml, type: "text/html" };
+    if (target.includes("suridata.com.br")) return { url: "https://www.suridata.com.br/", text: siteHtml, type: "text/html" };
+    throw new Error("404 " + target);
+  }, state);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].actionUrl, "https://www.suridata.com.br/");
+  assert.equal(items[0].contact, "contato@suridata.com.br");
+  assert.ok(items[0].summary?.includes("Suridata automatiza"));
+  assert.ok(items[0].evidence.some(ev => ev.role === "official" && ev.url === "https://www.suridata.com.br/"));
+});
+
+test("makeDraft permite preparar borradores de contacto para señales de startups", async () => {
+  const { LocalStore } = await import("../lib/storage");
+  const { makeDraft, runDiscovery } = await import("../lib/engine");
+  const store = new LocalStore(":memory:");
+  await runDiscovery(store, owner, {
+    now: new Date(checkedAt),
+    configured: sources.filter(s => s.id === "startups-rss"),
+    collect: async () => [{
+      report: { id: "startups-rss", at: checkedAt, status: "ok", found: 1 },
+      findings: [{
+        canonicalUrl: "https://latamlist.com/suridata-seed",
+        kind: "signal",
+        category: "startup",
+        title: "Suridata raises $525K",
+        organization: "Suridata",
+        location: "São Paulo, Brasil",
+        modality: null,
+        language: "Portugués",
+        summary: "Plataforma B2B en Brasil.",
+        requirements: [],
+        eligibilityNotes: null,
+        excludedResidences: [],
+        requiredResidences: [],
+        verification: "signal",
+        publishedAt: checkedAt,
+        closesAt: null,
+        deadlineText: null,
+        actionUrl: "https://www.suridata.com.br/",
+        externalId: "rss:latamlist.com:991",
+        salary: null,
+        contact: "contato@suridata.com.br",
+        contactName: null,
+        evidence: [{ url: "https://www.suridata.com.br/", title: "Suridata · Sitio oficial", role: "official", checkedAt }],
+        followups: [],
+      }],
+    }],
+  });
+  const { entries } = await store.get(owner);
+  const res = await makeDraft(store, owner, entries[0].id, "pt");
+  assert.equal(res.provider, "Plantilla editable");
+  assert.ok(res.draft.includes("Suridata"));
+});

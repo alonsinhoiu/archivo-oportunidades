@@ -1,5 +1,5 @@
 import { collapse, elements, parseHtml, parseXml, plain, visibleText } from "./html";
-import { type Category, type Observation, publicUrl } from "./domain";
+import { type Category, defaultFxRates, formatSalary, type Observation, publicUrl } from "./domain";
 import { blankObservation } from "./reconcile";
 
 export const urls = {
@@ -108,27 +108,41 @@ function generic(tree: ReturnType<typeof parseHtml>, url: string, at: string): O
     const modality = /TELECOMMUTE|OnlineEventAttendanceMode/i.test(String(node.jobLocationType ?? node.eventAttendanceMode ?? "")) ? "Remoto" : null;
     const identity = string(record(node.identifier).value) ?? string(node.identifier);
     // Use the visited URL as evidence; a third-party canonical URL has to be visited before it is trusted.
-    const official = /(?:\.gov\.(?:br|cl)|\.gov\b|\.gob\.cl|\.gupy\.io|\.devpost\.com|(?:^|\.)greenhouse\.io|(?:^|\.)lever\.co|(?:^|\.)ashbyhq\.com|(?:^|\.)chiletrabajos\.cl)$/.test(new URL(url).hostname);
+    const official = /(?:\.gov\.(?:br|cl)|\.gov\b|\.gob\.cl|\.gupy\.io|\.devpost\.com|(?:^|\.)greenhouse\.io|(?:^|\.)lever\.co|(?:^|\.)ashbyhq\.com|(?:^|\.)chiletrabajos\.cl|(?:^|\.)vagas\.com\.br)$/.test(new URL(url).hostname);
     const offer = record(array(node.offers)[0]);
     const deadlineRaw = string(isJob ? node.validThrough : offer.validThrough);
     const close = timestamp(deadlineRaw);
     const eventReady = isEvent && offer.availability === "https://schema.org/InStock"
       && Boolean(close) && !/EventCancelled|EventPostponed/.test(String(node.eventStatus ?? ""));
-    const isChileTrabajos = new URL(url).hostname.replace(/^www\./, "") === "chiletrabajos.cl";
-    const jobReady = isJob && (Boolean(close) || isChileTrabajos);
-    const category = isJob ? classified(t) : "hackathon";
+    const hostClean = new URL(url).hostname.replace(/^www\./, "");
+    const isChileTrabajos = hostClean === "chiletrabajos.cl";
+    const isVagas = hostClean === "vagas.com.br";
+    const jobReady = isJob && (Boolean(close) || isChileTrabajos || isVagas);
+    let category = isJob ? classified(t) : "hackathon";
+    if (isVagas && category === "unknown" && vagasSeasonalHint.test(`${t} ${desc ?? ""}`)) {
+      category = "seasonal";
+    }
     const offerURL = absolute(string(offer.url), url);
     const actionURL = isJob ? url : offerURL ?? url;
     const ctId = isChileTrabajos ? url.match(/-(\d+)(?:\/)?$/)?.[1] : null;
+    const vagasId = isVagas ? url.match(/\/vagas\/(v\d+)/i)?.[1] : null;
     const normalizedCountry = country === "CL" ? "Chile" : country === "BR" ? "Brasil" : country;
+    const locLocality = string(rawAddress.addressLocality);
+    const locRegion = normalizedCountry === "Chile" ? null : string(rawAddress.addressRegion);
+    const locParts = [locLocality];
+    if (locRegion && locRegion.toLowerCase() !== (locLocality ?? "").toLowerCase()) locParts.push(locRegion);
+    if (normalizedCountry) locParts.push(normalizedCountry);
+    const salary = isJob ? extractSalaryFromNode(node, desc, normalizedCountry === "Brasil" || isVagas) : null;
     Object.assign(o, {
       title: t, kind: isJob ? "job" : "event", category,
-      organization: string(org.name), location: [string(rawAddress.addressLocality), normalizedCountry === "Chile" ? null : string(rawAddress.addressRegion), normalizedCountry].filter(Boolean).join(", ") || null,
+      organization: string(org.name), location: locParts.filter(Boolean).join(", ") || null,
       modality, summary: desc, publishedAt: isJob ? posted(string(node.datePosted)) : null,
       closesAt: close, deadlineText: deadlineRaw,
       verification: official && (jobReady || eventReady) ? "confirmed" : "pending",
-      actionUrl: actionURL, externalId: ctId ? "chiletrabajos:" + ctId : identity ? new URL(url).hostname + ":" + identity : null,
-      requirements: [], evidence: [{ url, title: isChileTrabajos ? "ChileTrabajos · " + t : t, role: official ? "official" : "context", checkedAt: at }],
+      actionUrl: actionURL,
+      externalId: ctId ? "chiletrabajos:" + ctId : vagasId ? "vagas:" + vagasId : identity ? new URL(url).hostname + ":" + identity : null,
+      salary,
+      requirements: [], evidence: [{ url, title: isChileTrabajos ? "ChileTrabajos · " + t : isVagas ? "Vagas.com.br · " + t : t, role: official ? "official" : "context", checkedAt: at }],
     });
     output.push(o);
   }
@@ -286,10 +300,13 @@ export function parseGetOnBoard(payload: string, at: string): Observation[] {
     const countries = array(a.countries).map(string).filter(Boolean);
     const seconds = a.published_at;
     const pub = typeof seconds === "number" && seconds > 1_000_000_000 && seconds < 4_000_000_000 ? new Date(seconds * 1000).toISOString() : null;
+    const minSal = typeof a.min_salary === "number" ? a.min_salary : null;
+    const maxSal = typeof a.max_salary === "number" ? a.max_salary : null;
+    const salary = formatSalary(minSal, maxSal, string(a.salary_currency) ?? "USD");
     return [make(url, at, {
       title, kind: "job", category: "ai", organization: string(company.name),
       location: countries.join(", ") || null, modality: string(a.remote_modality) === "hybrid" ? "Híbrido" : a.remote === true ? "Remoto" : null,
-      verification: "confirmed", actionUrl: url, publishedAt: pub,
+      verification: "confirmed", actionUrl: url, publishedAt: pub, salary,
       externalId: string(job.id) ? "getonbrd:" + string(job.id) : null,
       evidence: [{ url, title: "Get on Board", role: "official", checkedAt: at }],
     })];
@@ -327,9 +344,14 @@ export function parseAccorPosting(payload: string, at: string): Observation[] {
     || new URL(jobUrl).hostname !== "jobs.smartrecruiters.com" || !/^\/accor\//i.test(new URL(jobUrl).pathname)) return [];
   const kind = string(record(data.typeOfEmployment).id);
   const contract = string(record(data.typeOfEmployment).label);
+  const accorCity = string(location.city);
+  const accorRegion = string(location.region);
+  const accorLoc = [accorCity];
+  if (accorRegion && accorRegion.toLowerCase() !== (accorCity ?? "").toLowerCase()) accorLoc.push(accorRegion);
+  accorLoc.push("Brasil");
   return [make(jobUrl, at, {
     title, organization: string(record(data.company).name) ?? "Accor", category: "seasonal", kind: "job",
-    location: [string(location.city), string(location.region), "Brasil"].filter(Boolean).join(", "),
+    location: accorLoc.filter(Boolean).join(", "),
     modality: location.remote === true ? "Remoto" : location.hybrid === true ? "Híbrido" : "Presencial",
     summary: kind === "permanent" ? "Vacante de hotelería de jornada completa. El aviso no la presenta como trabajo de temporada." : null,
     eligibilityNotes: contract ? "Tipo de contrato indicado por el empleador: " + contract + "." : null,
@@ -494,4 +516,221 @@ export function parseMlhEvents(html: string, baseUrl: string, at: string): Obser
     }));
   }
   return out;
+}
+
+const vagasSeasonalHint = /hotel|pousada|resort|turism|temporad|tempor[áa]ri|recepcionist|gar[cç]om|camareir|barman|bartender|cozinheir|governan[çc]a|hospedagem|restaurante|cafeteria|eventos/i;
+
+export const vagasPages = [
+  "https://www.vagas.com.br/vagas-de-hotelaria",
+  "https://www.vagas.com.br/vagas-de-recepcionista-de-hotel",
+  "https://www.vagas.com.br/vagas-de-garcom",
+  "https://www.vagas.com.br/vagas-de-temporada",
+];
+
+export function vagasLinks(html: string, base: string, limit = 25) {
+  return linksOnPage(
+    html,
+    base,
+    target => target.hostname.replace(/^www\./, "") === "vagas.com.br" && /^\/vagas\/v\d+\//i.test(target.pathname),
+    limit,
+  );
+}
+
+function vagasCardDate(raw: string | null, at: string): string | null {
+  if (!raw) return null;
+  const ddmmyyyy = raw.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (ddmmyyyy) return `${ddmmyyyy[3]}-${ddmmyyyy[2]}-${ddmmyyyy[1]}`;
+  const baseMs = Date.parse(at);
+  if (!Number.isFinite(baseMs)) return null;
+  if (/hoje/i.test(raw)) return new Date(baseMs).toISOString().slice(0, 10);
+  if (/ontem/i.test(raw)) return new Date(baseMs - 86_400_000).toISOString().slice(0, 10);
+  const days = raw.match(/h[áa]\s+(\d+)\s+dia/i);
+  if (days) return new Date(baseMs - Number(days[1]) * 86_400_000).toISOString().slice(0, 10);
+  return null;
+}
+
+export function parseVagasListing(html: string, baseUrl: string, at: string): Observation[] {
+  const tree = parseHtml(html);
+  const cards = elements(tree, "li").filter(li => /\bvaga\b/i.test(li.attribs.class ?? ""));
+  const out: Observation[] = [];
+  const seen = new Set<string>();
+  const isHospitalityUrl = /hotel|garcom|recepcionista/i.test(baseUrl);
+  for (const card of cards) {
+    const linkEl = elements(card, "a").find(a => /\/vagas\/v\d+/i.test(a.attribs.href ?? ""));
+    const jobUrl = absolute(linkEl?.attribs.href ?? null, baseUrl);
+    if (!linkEl || !jobUrl || seen.has(jobUrl)) continue;
+    const vagasId = jobUrl.match(/\/vagas\/(v\d+)/i)?.[1];
+    if (!vagasId) continue;
+    const title = collapse(plain(linkEl));
+    if (!title) continue;
+    const spans = elements(card, "span");
+    const spanText = (cls: string) => {
+      const node = spans.find(s => (s.attribs.class ?? "").split(/\s+/).includes(cls));
+      return node ? collapse(plain(node)) || null : null;
+    };
+    const org = spanText("emprVaga");
+    const descNode = elements(card, "div").find(d => (d.attribs.class ?? "").split(/\s+/).includes("detalhes")) ?? elements(card, "p")[0];
+    const descRaw = descNode ? collapse(plain(descNode)).replace(/^Descri[çc][ãa]o\s*:\s*/i, "").trim() : "";
+    const summary = descRaw ? descRaw.slice(0, 400) : null;
+    if (!isHospitalityUrl && !vagasSeasonalHint.test(`${title} ${summary ?? ""} ${org ?? ""}`)) continue;
+    seen.add(jobUrl);
+    const footerEl = elements(card, "footer")[0];
+    const footer = footerEl ? collapse(plain(footerEl)) : "";
+    const cityUf = footer.match(/^([^/\n]+?)\s*\/\s*([A-Z]{2})\b/);
+    const location = cityUf ? `${cityUf[1].trim()}, ${cityUf[2]}, Brasil` : "Brasil";
+    const modality = /home\s*office|100%\s*remoto/i.test(`${title} ${footer}`) ? "Remoto" : null;
+    const publishedAt = vagasCardDate(spanText("data-publicacao"), at);
+    const salary = extractSalaryFromNode({}, summary, true);
+    out.push(make(jobUrl, at, {
+      title,
+      kind: "job",
+      category: "seasonal",
+      organization: org,
+      location,
+      modality,
+      summary,
+      publishedAt,
+      verification: "confirmed",
+      actionUrl: jobUrl,
+      externalId: "vagas:" + vagasId,
+      salary,
+      evidence: [{ url: baseUrl, title: "Vagas.com.br · " + title, role: "official", checkedAt: at }],
+    }));
+  }
+  return out;
+}
+
+function parseMoney(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value !== "string") return null;
+  let cleaned = value.replace(/[^\d.,]/g, "").trim();
+  if (!cleaned) return null;
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(cleaned)) cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+  else if (/,\d{1,2}$/.test(cleaned)) cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+  else cleaned = cleaned.replace(/,/g, "");
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function extractSalaryFromNode(
+  node: Record<string, unknown>,
+  desc: string | null,
+  isBrazil: boolean,
+  rates: { BRL: number; CLP: number } = defaultFxRates,
+): string | null {
+  const base = record(node.baseSalary);
+  const valObj = record(base.value);
+  const unit = (string(valObj.unitText) ?? string(base.unitText) ?? "").toUpperCase();
+  const cur = string(base.currency) ?? string(valObj.currency);
+  if (cur && !/HOUR|DAY/.test(unit)) {
+    const scale = unit === "YEAR" ? 1 / 12 : 1;
+    const min = parseMoney(valObj.minValue ?? base.minValue ?? valObj.value ?? base.value);
+    const max = parseMoney(valObj.maxValue ?? base.maxValue);
+    const formatted = formatSalary(min ? min * scale : null, max ? max * scale : null, cur, rates);
+    if (formatted) return formatted;
+  }
+  if (!desc) return null;
+  const brSalary = desc.match(/Sal[aá]rio\s*(?:fixo|bruto|mensal)?\s*:?\s*(?:de\s*)?(?:R\$\s*)?([\d.,]+)(?:\s*(?:a|at[ée]|-|–)\s*(?:R\$\s*)?([\d.,]+))?/i)
+    ?? desc.match(/R\$\s*([\d.,]+)(?:\s*(?:a|at[ée]|-|–)\s*(?:R\$\s*)?([\d.,]+))?/i);
+  if (brSalary && (isBrazil || /R\$|Sal[aá]rio/i.test(brSalary[0]))) {
+    const min = parseMoney(brSalary[1]);
+    const max = parseMoney(brSalary[2]);
+    if (min && min >= 400 && min <= 200_000) return formatSalary(min, max, "BRL", rates);
+  }
+  const clSalary = desc.match(/(?:Sueldo|Renta(?:\s+l[ií]quida)?)\s*:?\s*\$?\s*([\d.]+)(?:\s*(?:a|-|–)\s*\$?\s*([\d.]+))?/i);
+  if (clSalary) {
+    const min = parseMoney(clSalary[1]);
+    const max = parseMoney(clSalary[2]);
+    if (min && min >= 100_000) return formatSalary(min, max, "CLP", rates);
+  }
+  return null;
+}
+
+const startupBlockedHosts = /(?:^|\.)(?:latamlist\.com|startups\.com\.br|linkedin\.com|twitter\.com|x\.com|instagram\.com|facebook\.com|youtube\.com|youtu\.be|tiktok\.com|crunchbase\.com|pitchbook\.com|medium\.com|substack\.com|whatsapp\.com|t\.me|telegram\.me|discord\.(?:gg|com)|github\.com|apple\.com|play\.google\.com|apps\.apple\.com|wordpress\.org|gravatar\.com|w3\.org|schema\.org|gmpg\.org|fonts\.googleapis\.com|fonts\.gstatic\.com|cloudflare\.com|google\.com|googletagmanager\.com|bit\.ly|linktr\.ee|techcrunch\.com|bloomberg\.com|reuters\.com|forbes\.com|forbes\.com\.br|exame\.com|valor\.globo\.com|infomoney\.com\.br|estadao\.com\.br|folha\.uol\.com\.br|wikipedia\.org)$/i;
+
+export function extractStartupWebsite(articleHtml: string, articleUrl: string): string | null {
+  const tree = parseHtml(articleHtml);
+  let articleHost = "";
+  try { articleHost = new URL(articleUrl).hostname.replace(/^www\./, "").toLowerCase(); } catch { return null; }
+  const containers = elements(tree, "article");
+  const mainContainers = containers.length ? containers : elements(tree, "main");
+  const rootTree = mainContainers.length ? { ...tree, children: mainContainers } : tree;
+  const candidates: Array<{ url: string; score: number }> = [];
+  for (const a of elements(rootTree, "a")) {
+    const href = absolute(a.attribs.href ?? null, articleUrl);
+    if (!href) continue;
+    let parsed: URL;
+    try { parsed = new URL(href); } catch { continue; }
+    if (!/^https?:$/.test(parsed.protocol)) continue;
+    const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+    if (!host || host === articleHost || startupBlockedHosts.test(host)) continue;
+    if (/\.(?:jpg|jpeg|png|svg|webp|gif|pdf|css|js)$/i.test(parsed.pathname)) continue;
+    if (/\/(?:share|sharer|intent\/tweet|wp-json|feed)\b/i.test(parsed.pathname)) continue;
+    let score = 0;
+    if (parsed.pathname === "/" || parsed.pathname === "") score += 4;
+    else if (/^\/(?:en|pt|es|br|home)\/?$/i.test(parsed.pathname)) score += 3;
+    else if (parsed.pathname.split("/").filter(Boolean).length <= 1) score += 1;
+    const anchorText = collapse(plain(a)).toLowerCase();
+    if (/site|website|p[áa]gina|web|platform|startup|acesse|visit/.test(anchorText) || anchorText.includes(host.split(".")[0] ?? "")) score += 2;
+    candidates.push({ url: parsed.origin + "/", score });
+  }
+  candidates.sort((x, y) => y.score - x.score);
+  return candidates[0]?.url ?? null;
+}
+
+export function extractMetaDescription(html: string): string | null {
+  const tree = parseHtml(html);
+  for (const meta of elements(tree, "meta")) {
+    const key = (meta.attribs.name ?? meta.attribs.property ?? "").toLowerCase();
+    if (key === "description" || key === "og:description" || key === "twitter:description") {
+      const content = collapse(meta.attribs.content ?? "");
+      if (content.length >= 20) return content.slice(0, 320);
+    }
+  }
+  return null;
+}
+
+export function findStartupSubpages(html: string, baseUrl: string, limit = 2): string[] {
+  let rootHost = "";
+  try { rootHost = new URL(baseUrl).hostname.replace(/^www\./, "").toLowerCase(); } catch { return []; }
+  return linksOnPage(
+    html,
+    baseUrl,
+    target => {
+      const host = target.hostname.replace(/^www\./, "").toLowerCase();
+      return (host === rootHost || host.endsWith("." + rootHost))
+        && /\/(?:contato|contact|careers|carreiras|trabalhe|vagas|jobs|sobre|about|quem-somos|imprensa|press)/i.test(target.pathname);
+    },
+    limit,
+  );
+}
+
+const blockedEmailLocal = /^(?:noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|bounce|notifications?|privac(?:y|idade)|dpo|lgpd|gdpr|legal|compliance|abuse|security|sec|webmaster|hostmaster|root|devnull|example|test|email|user|name|seuemail|seunome|nome)$/i;
+const blockedEmailDomain = /(?:example\.com|example\.org|sentry\.io|wixpress\.com|wordpress\.com|latamlist\.com|startups\.com\.br|cloudflare\.com|w3\.org|schema\.org)$/i;
+
+export function extractPublicEmail(html: string): string | null {
+  const tree = parseHtml(html);
+  const found: Array<{ email: string; score: number }> = [];
+  const consider = (raw: string, baseScore: number) => {
+    const email = raw.trim().toLowerCase().replace(/^mailto:/, "").split("?")[0]?.trim() ?? "";
+    const parts = email.split("@");
+    if (parts.length !== 2) return;
+    const [local, domain] = parts;
+    if (!local || !domain || !domain.includes(".")) return;
+    if (/\.(?:png|jpg|jpeg|gif|svg|webp|css|js)$/i.test(domain)) return;
+    if (blockedEmailLocal.test(local) || blockedEmailDomain.test(domain)) return;
+    let score = baseScore;
+    if (/^(?:contato|contact|hola|oi|hello|hi|team|talento|talent|people|rh|hr|vagas|jobs|careers|carreiras|info|founders?|press|comercial)$/.test(local)) score += 3;
+    found.push({ email, score });
+  };
+  for (const a of elements(tree, "a")) {
+    const href = a.attribs.href ?? "";
+    if (href.toLowerCase().startsWith("mailto:")) consider(href, 5);
+  }
+  const text = visibleText(html);
+  for (const m of text.matchAll(/\b([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,12})\b/gi)) {
+    consider(m[1], 1);
+  }
+  found.sort((a, b) => b.score - a.score);
+  return found[0]?.email ?? null;
 }
