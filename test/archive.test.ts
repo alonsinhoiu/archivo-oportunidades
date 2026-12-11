@@ -326,48 +326,59 @@ test("feeds RSS de startups registran señales trazables sin crear vacantes ni p
 test("Meta Model API filtra citas públicas, descarta correos inventados y exige web_search_call", async () => {
   const { draftWithMeta, extractCandidate, searchCited } = await import("../lib/meta");
   const originalFetch = globalThis.fetch;
+  const modelsUsed: string[] = [];
   process.env.META_MODEL_API_KEY = "test-meta-key";
   try {
-    globalThis.fetch = async () => Response.json({
-      output: [
-        { type: "web_search_call" },
-        {
-          type: "message",
-          content: [{
-            type: "output_text",
-            text: "Resultados",
-            annotations: [
-              { type: "url_citation", url: "https://ejemplo.org/convocatoria?utm_source=meta" },
-              { type: "url_citation", url: "http://localhost:3000/interno" },
-              { type: "url_citation", url: "https://ejemplo.org/convocatoria" },
-            ],
-          }],
-        },
-      ],
-    });
+    globalThis.fetch = async (_, init) => {
+      modelsUsed.push(JSON.parse(String(init?.body ?? "{}")).model);
+      return Response.json({
+        output: [
+          { type: "web_search_call" },
+          {
+            type: "message",
+            content: [{
+              type: "output_text",
+              text: "Resultados",
+              annotations: [
+                { type: "url_citation", url: "https://ejemplo.org/convocatoria?utm_source=meta" },
+                { type: "url_citation", url: "http://localhost:3000/interno" },
+                { type: "url_citation", url: "https://ejemplo.org/convocatoria" },
+              ],
+            }],
+          },
+        ],
+      });
+    };
     const cited = await searchCited("consulta de prueba");
     assert.deepEqual(cited, ["https://ejemplo.org/convocatoria"]);
 
-    globalThis.fetch = async () => Response.json({
-      output: [{
-        type: "message",
-        content: [{
-          type: "output_text",
-          text: '```json\n{"title":"Psicólogo clínico","kind":"job","category":"psychology","organization":"Clínica Sur","location":"Valdivia, Chile","modality":"Presencial","language":null,"summary":"Atención ambulatoria.","requirements":["Título en Psicología"],"contact":"inventado@example.org"}\n```',
+    globalThis.fetch = async (_, init) => {
+      modelsUsed.push(JSON.parse(String(init?.body ?? "{}")).model);
+      return Response.json({
+        output: [{
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: '```json\n{"title":"Psicólogo clínico","kind":"job","category":"psychology","organization":"Clínica Sur","location":"Valdivia, Chile","modality":"Presencial","language":null,"summary":"Atención ambulatoria.","requirements":["Título en Psicología"],"contact":"inventado@example.org"}\n```',
+          }],
         }],
-      }],
-    });
+      });
+    };
     const extracted = await extractCandidate("Aviso oficial de Clínica Sur en Valdivia para Psicólogo clínico.", "https://clinicasur.example.org/vacante", checkedAt);
     assert.ok(extracted);
     assert.equal(extracted.contact, null);
     assert.equal(extracted.verification, "pending");
     assert.equal(extracted.evidence[0].role, "context");
 
-    globalThis.fetch = async () => Response.json({
-      output: [{ type: "message", content: [{ type: "output_text", text: "  Hola, me interesa la vacante.  " }] }],
-    });
+    globalThis.fetch = async (_, init) => {
+      modelsUsed.push(JSON.parse(String(init?.body ?? "{}")).model);
+      return Response.json({
+        output: [{ type: "message", content: [{ type: "output_text", text: "  Hola, me interesa la vacante.  " }] }],
+      });
+    };
     const draft = await draftWithMeta({ name: "Alonso", residence: "CL", languages: ["Español"], fields: "" }, job, "es");
     assert.equal(draft, "Hola, me interesa la vacante.");
+    assert.deepEqual(modelsUsed, ["muse-spark-1.3-contributor", "muse-spark-1.3-contributor", "muse-spark-1.3"]);
   } finally {
     globalThis.fetch = originalFetch;
     delete process.env.META_MODEL_API_KEY;
