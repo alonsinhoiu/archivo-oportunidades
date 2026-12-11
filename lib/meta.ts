@@ -35,7 +35,7 @@ export async function searchCitedRich(query: string): Promise<CitedCandidate[]> 
       } catch { /* Skip malformed citations. */ }
     }
   }
-  return [...seen.values()].slice(0, 5);
+  return [...seen.values()].slice(0, 8);
 }
 export async function searchCited(query: string) {
   return (await searchCitedRich(query)).map(item => item.url);

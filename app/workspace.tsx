@@ -73,6 +73,19 @@ function ImportDialog({ onClose, act, busy, error }: { onClose: () => void; act:
   </dialog>;
 }
 
+function sourceLabel(entry: Entry) {
+  const id = entry.externalId ?? "";
+  if (id.startsWith("getonbrd:")) return "Get on Board";
+  if (id.startsWith("chiletrabajos:")) return "ChileTrabajos";
+  if (id.startsWith("devpost:")) return "Devpost";
+  if (id.startsWith("accor:")) return "Accor";
+  if (id.startsWith("mlh:")) return "MLH";
+  if (id.startsWith("rss:latamlist.com:")) return "LatamList";
+  if (id.startsWith("rss:startups.com.br:")) return "Startups.com.br";
+  if (id.startsWith("govbr:hackathon-sus")) return "Hackathon SUS";
+  return null;
+}
+
 function EntryTable({ entries, selected, select, residence, now }: { entries: Entry[]; selected: string; select: (entry: string) => void; residence: string; now: Date }) {
   if (!entries.length) return <div className="empty">No hay oportunidades con estos filtros. Ajusta la búsqueda o añade un enlace.</div>;
   return <div className="table-wrap"><table>
@@ -80,13 +93,13 @@ function EntryTable({ entries, selected, select, residence, now }: { entries: En
     <tbody>{entries.map(entry => {
       const status = statusOf(entry, now);
       return <tr key={entry.id} className={entry.id === selected ? "selected-row" : ""}>
-        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], entry.externalId?.startsWith("getonbrd:") ? "Get on Board" : null].filter(Boolean).join(" · ")}</small></td>
+        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], sourceLabel(entry)].filter(Boolean).join(" · ")}</small></td>
         <td>{entry.location ?? "Por confirmar"}{entry.modality && <small>{entry.modality}</small>}</td>
         <td>{entry.language ?? "Por confirmar"}</td>
         <td><span className={"tag " + status}>{statusLabels[status]}</span>
           {eligibilityOf(entry, residence) === "incompatible" && <small className="excluded">Residencia incompatible</small>}
           {entry.decision !== "review" && <small>{decisionLabels[entry.decision]}</small>}</td>
-        <td>{entry.closesAt ? formatDate(entry.closesAt) : "Por confirmar"}</td>
+        <td>{entry.closesAt ? formatDate(entry.closesAt) : entry.deadlineText ?? "Por confirmar"}</td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -105,6 +118,9 @@ export default function Workspace() {
   const [country, setCountry] = useState("");
   const [language, setLanguage] = useState("");
   const [mode, setMode] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | "open" | "pending" | "announced" | "closed">("");
+  const [sortBy, setSortBy] = useState<"newest" | "closing" | "org">("newest");
+  const [hideIncompatible, setHideIncompatible] = useState(false);
   const [recent, setRecent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -152,16 +168,23 @@ export default function Workspace() {
     } finally { setBusy(false); }
   };
 
+  function clearFilters() {
+    setQuery("");
+    setCountry("");
+    setLanguage("");
+    setMode("");
+    setStatusFilter("");
+    setSortBy("newest");
+    setHideIncompatible(false);
+    setRecent(false);
+  }
+
   function navigate(next: View, filter: Category | "all" = "all") {
     setView(next);
     setCategory(filter);
     setSelected("");
     setTab("all");
-    setQuery("");
-    setCountry("");
-    setLanguage("");
-    setMode("");
-    setRecent(false);
+    clearFilters();
     setMobileMenu(false);
   }
 
@@ -170,19 +193,42 @@ export default function Workspace() {
   const chosen = entries.find(entry => entry.id === selected);
   const title = view === "inbox" && category !== "all" ? categoryLabels[category] : viewLabels[view];
   const now = payload?.asOf ?? 0;
-  const results = entries.filter(entry => {
-    if (view === "startups" && entry.category !== "startup") return false;
-    if (view === "inbox" && category !== "all" && entry.category !== category) return false;
+  const nowDate = new Date(now);
+  const residence = state?.profile.residence ?? "";
+  const baseEntries = entries.filter(entry => {
+    if (view === "startups") return entry.category === "startup";
+    if (view === "inbox" && category === "all") return entry.category !== "startup";
+    if (view === "inbox" && category !== "all") return entry.category === category;
+    return false;
+  });
+  const hasActiveFilters = Boolean(query.trim() || country || language || mode || statusFilter || hideIncompatible || recent || sortBy !== "newest");
+  const results = baseEntries.filter(entry => {
+    if (tab === "all" && entry.decision === "dismissed") return false;
     if (tab !== "all" && tab !== entry.decision) return false;
     if (country && !(entry.location ?? "").toLowerCase().includes(country)) return false;
     if (language && !(entry.language ?? "").toLowerCase().includes(language)) return false;
     if (mode && !(entry.modality ?? "").toLowerCase().includes(mode)) return false;
+    if (statusFilter && statusOf(entry, nowDate) !== statusFilter) return false;
+    if (hideIncompatible && eligibilityOf(entry, residence) === "incompatible") return false;
     if (recent && (!entry.publishedAt?.includes("T") || Date.parse(entry.publishedAt) > now || now - Date.parse(entry.publishedAt) >= 86_400_000)) return false;
     return [entry.title, entry.organization, entry.location].join(" ").toLowerCase().includes(query.trim().toLowerCase());
-  }).sort(sortNewest);
-  const activeAgenda = entries.filter(entry => entry.closesAt && statusOf(entry, new Date(now)) === "open"
-    && eligibilityOf(entry, state?.profile.residence ?? "") !== "incompatible")
+  }).sort((a, b) => {
+    if (sortBy === "org") return (a.organization ?? a.title).localeCompare(b.organization ?? b.title, "es");
+    if (sortBy === "closing") {
+      const aFuture = a.closesAt && Date.parse(a.closesAt) > now ? Date.parse(a.closesAt) : Number.POSITIVE_INFINITY;
+      const bFuture = b.closesAt && Date.parse(b.closesAt) > now ? Date.parse(b.closesAt) : Number.POSITIVE_INFINITY;
+      if (aFuture !== bFuture) return aFuture - bFuture;
+    }
+    return sortNewest(a, b);
+  });
+  const activeAgenda = entries.filter(entry => entry.closesAt && statusOf(entry, nowDate) === "open"
+    && eligibilityOf(entry, residence) !== "incompatible")
     .sort((a, b) => a.closesAt!.localeCompare(b.closesAt!));
+  const navCounts: Partial<Record<View, number>> = {
+    inbox: entries.filter(entry => entry.category !== "startup" && entry.decision !== "dismissed").length,
+    startups: entries.filter(entry => entry.category === "startup" && entry.decision !== "dismissed").length,
+    agenda: activeAgenda.length,
+  };
   const descriptions: Record<View, string> = {
     inbox: "Revisa ofertas y convocatorias, guarda las que te interesen y vuelve a ellas cuando quieras.",
     startups: "Señales procedentes de premios, financiamiento y convocatorias que vale la pena seguir.",
@@ -197,9 +243,11 @@ export default function Workspace() {
     <aside className={"sidebar" + (mobileMenu ? " visible-mobile" : "")}>
       <div className="brand"><strong>Archivo</strong><small>Espacio privado</small></div>
       <nav aria-label="Secciones">
-        {(["inbox", "startups", "agenda", "history"] as const).map(item => <button key={item} className={view === item && category === "all" ? "active" : ""} onClick={() => navigate(item)}>{viewLabels[item]}</button>)}
-        <div className="nav-group"><span>Búsquedas guardadas</span>{categories.filter(item => item !== "unknown" && item !== "startup").map(item =>
-          <button key={item} className={category === item ? "active" : ""} onClick={() => navigate("inbox", item)}>{categoryLabels[item]}</button>)}</div>
+        {(["inbox", "startups", "agenda", "history"] as const).map(item => <button key={item} className={view === item && category === "all" ? "active" : ""} onClick={() => navigate(item)}><span>{viewLabels[item]}</span>{state && navCounts[item] !== undefined && <span className="nav-count" aria-hidden="true">{navCounts[item]}</span>}</button>)}
+        <div className="nav-group"><span>Búsquedas guardadas</span>{categories.filter(item => item !== "unknown" && item !== "startup").map(item => {
+          const count = entries.filter(entry => entry.category === item && entry.decision !== "dismissed").length;
+          return <button key={item} className={category === item ? "active" : ""} onClick={() => navigate("inbox", item)}><span>{categoryLabels[item]}</span>{state && <span className="nav-count" aria-hidden="true">{count}</span>}</button>;
+        })}</div>
         <div className="nav-group">{(["shared", "sources"] as const).map(item =>
           <button key={item} className={view === item ? "active" : ""} onClick={() => navigate(item)}>{viewLabels[item]}</button>)}</div>
       </nav>
@@ -219,16 +267,25 @@ export default function Workspace() {
           {(notice || error) && <div className={"notice global-notice " + (error ? "warning" : "")} role={error ? "alert" : "status"}>{error || notice}</div>}
           {!state && !error && <p role="status" className="empty">Abriendo tu bandeja…</p>}
           {state && (view === "inbox" || view === "startups") && <>
-            <div className="tabs" aria-label="Estado de revisión">{tabs.map(t => <button key={t.key} aria-pressed={tab === t.key} className={tab === t.key ? "active-tab" : ""} onClick={() => setTab(t.key)}>{t.label}</button>)}</div>
+            <div className="tabs" aria-label="Estado de revisión">{tabs.map(t => {
+              const count = t.key === "all"
+                ? baseEntries.filter(entry => entry.decision !== "dismissed").length
+                : baseEntries.filter(entry => entry.decision === t.key).length;
+              return <button key={t.key} aria-pressed={tab === t.key} className={tab === t.key ? "active-tab" : ""} onClick={() => setTab(t.key)}><span>{t.label}</span><span className="tab-count" aria-hidden="true">{count}</span></button>;
+            })}</div>
             <div className="filters">
               <input aria-label="Buscar un cargo, empresa o ciudad" placeholder="Buscar un cargo, empresa o ciudad" value={query} onChange={e => setQuery(e.target.value)} />
               <select aria-label="País" value={country} onChange={e => setCountry(e.target.value)}><option value="">País</option><option value="chile">Chile</option><option value="brasil">Brasil</option></select>
               <select aria-label="Idioma" value={language} onChange={e => setLanguage(e.target.value)}><option value="">Idioma</option><option value="español">Español</option><option value="portugués">Portugués</option></select>
               <select aria-label="Modalidad" value={mode} onChange={e => setMode(e.target.value)}><option value="">Modalidad</option><option value="presencial">Presencial</option><option value="remoto">Remoto</option><option value="híbrido">Híbrida</option></select>
+              <select aria-label="Vigencia" value={statusFilter} onChange={e => setStatusFilter(e.target.value as typeof statusFilter)}><option value="">Vigencia</option><option value="open">Abiertas</option><option value="pending">Por verificar</option><option value="announced">Edición anunciada</option><option value="closed">Cerradas</option></select>
+              <select aria-label="Ordenar por" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}><option value="newest">Más recientes</option><option value="closing">Cierra pronto</option><option value="org">Organización A–Z</option></select>
               <button className={recent ? "selected-filter" : ""} aria-pressed={recent} onClick={() => setRecent(!recent)}>Últimas 24 h</button>
+              <button className={hideIncompatible ? "selected-filter" : ""} aria-pressed={hideIncompatible} onClick={() => setHideIncompatible(!hideIncompatible)}>Ocultar incompatibles</button>
+              {hasActiveFilters && <button type="button" onClick={clearFilters}>Limpiar filtros</button>}
             </div>
-            <EntryTable entries={results} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} />
-            <p className="muted result-count">{results.length} {results.length === 1 ? "resultado" : "resultados"}</p>
+            <div className="results-bar muted">Mostrando {results.length} {results.length === 1 ? "oportunidad" : "oportunidades"}</div>
+            <EntryTable entries={results} selected={selected} select={setSelected} residence={residence} now={nowDate} />
           </>}
           {state && view === "agenda" && <EntryTable entries={activeAgenda} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} />}
           {state && view === "history" && <div className="panel"><ul className="ledger">{state.history.map(event => <li key={event.id}><div><button className="row-link" onClick={() => setSelected(event.entryId)}>{event.title}</button><small>{event.label}</small></div><time dateTime={event.at}>{formatDate(event.at)}</time></li>)}</ul>{!state.history.length && <p className="muted">Todavía no hay actividad.</p>}</div>}

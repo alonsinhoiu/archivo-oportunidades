@@ -8,11 +8,12 @@ export const urls = {
   diasci: "https://diasci.com/produtos",
   twilio: "https://twilio.devpost.com/rules",
   twilioAnnouncement: "https://www.twilio.com/en-us/blog/developers/tutorials/building-blocks/getting-started-voice-ai",
-  devpostApi: "https://devpost.com/api/hackathons?status[]=open&status[]=upcoming&themes[]=Machine%20Learning/AI&per_page=10",
+  devpostApi: "https://devpost.com/api/hackathons?open_to[]=public&status[]=open&status[]=upcoming&per_page=40&page=1",
+  devpostApiPage2: "https://devpost.com/api/hackathons?open_to[]=public&status[]=open&status[]=upcoming&per_page=40&page=2",
   mlhEvents: "https://mlh.io/seasons/2027/events",
-  getOnBoard: "https://www.getonbrd.com/api/v0/categories/machine-learning-ai/jobs?per_page=18&lang=es&expand[]=company",
-  getOnBoardLlm: "https://www.getonbrd.com/api/v0/search/jobs?query=LLM&per_page=10&expand[]=company",
-  getOnBoardData: "https://www.getonbrd.com/api/v0/categories/data-science-analytics/jobs?per_page=10&lang=es&expand[]=company",
+  getOnBoard: "https://www.getonbrd.com/api/v0/categories/machine-learning-ai/jobs?per_page=50&lang=es&expand[]=company",
+  getOnBoardLlm: "https://www.getonbrd.com/api/v0/search/jobs?query=LLM&per_page=50&expand[]=company",
+  getOnBoardData: "https://www.getonbrd.com/api/v0/categories/data-science-analytics/jobs?per_page=50&lang=es&expand[]=company",
   chileTrabajosPsicologia: "https://www.chiletrabajos.cl/encuentra-un-empleo?2=psicologo",
   latamList: "https://latamlist.com/feed/",
   startupsBr: "https://startups.com.br/feed/",
@@ -252,7 +253,7 @@ export function contextualEvidence(base: string, html: string, at: string) {
 export function parseGetOnBoard(payload: string, at: string): Observation[] {
   const json = record(JSON.parse(payload));
   if (!Array.isArray(json.data)) throw new Error("La respuesta de Get on Board no contiene vacantes.");
-  return json.data.slice(0, 30).flatMap((raw: unknown) => {
+  return json.data.flatMap((raw: unknown) => {
     const job = record(raw);
     const a = record(job.attributes);
     const title = string(a.title);
@@ -273,11 +274,11 @@ export function parseGetOnBoard(payload: string, at: string): Observation[] {
 }
 
 const accorBase = "https://api.smartrecruiters.com/v1/companies/accor/postings";
-export const accorSearch = accorBase + "?country=br&limit=8&q=recepcionista";
+export const accorSearch = accorBase + "?country=br&limit=25&q=recepcionista";
 export function accorPostingLinks(payload: string) {
   const data = record(JSON.parse(payload));
   if (!Array.isArray(data.content)) throw new Error("No hay listado de Accor.");
-  return data.content.slice(0, 5).flatMap((item: unknown) => {
+  return data.content.slice(0, 20).flatMap((item: unknown) => {
     const row = record(item);
     const id = string(row.id);
     return id && /^\d{9,20}$/.test(id) ? [accorBase + "/" + id] : [];
@@ -310,7 +311,7 @@ export function parseAccorPosting(payload: string, at: string): Observation[] {
 export function parseDevpostHackathons(payload: string, at: string): Observation[] {
   const json = record(JSON.parse(payload));
   if (!Array.isArray(json.hackathons)) throw new Error("La respuesta de Devpost no contiene hackatones.");
-  return json.hackathons.slice(0, 10).flatMap((raw: unknown) => {
+  return json.hackathons.flatMap((raw: unknown) => {
     const item = record(raw);
     if (item.invite_only === true) return [];
     const openState = string(item.open_state);
@@ -339,6 +340,7 @@ export function parseDevpostHackathons(payload: string, at: string): Observation
       summary: summaryParts.join(" "),
       verification: upcoming ? "announced" : "pending",
       needsReview: true,
+      deadlineText: dates,
       actionUrl: upcoming ? null : url,
       externalId: slug === "twilio" ? "devpost:twilio-voice-ai-2026" : "devpost:" + slug,
       followups: [rulesUrl],
@@ -373,7 +375,7 @@ function startupNameFromTitle(title: string) {
 export function parseStartupFeed(payload: string, feedUrl: string, at: string): Observation[] {
   const tree = parseXml(payload);
   const feedHost = new URL(publicUrl(feedUrl)).hostname.replace(/^www\./, "");
-  return elements(tree, "item").slice(0, 15).flatMap(item => {
+  return elements(tree, "item").slice(0, 40).flatMap(item => {
     const firstText = (tag: string) => {
       const node = elements(item, tag)[0];
       return node ? collapse(plain(node)) : null;
@@ -407,7 +409,7 @@ export function parseStartupFeed(payload: string, feedUrl: string, at: string): 
   });
 }
 
-export function chileTrabajosLinks(html: string, base: string, limit = 8) {
+export function chileTrabajosLinks(html: string, base: string, limit = 25) {
   return linksOnPage(
     html,
     base,
@@ -422,7 +424,6 @@ export function parseMlhEvents(html: string, baseUrl: string, at: string): Obser
   const cards = elements(tree, "div").filter(el => /schema\.org\/Event$/i.test(el.attribs.itemtype ?? ""));
   const out: Observation[] = [];
   for (const card of cards) {
-    if (out.length >= 8) break;
     const metas = elements(card, "meta");
     const prop = (name: string) => {
       const node = metas.find(m => (m.attribs.itemprop ?? "").toLowerCase() === name.toLowerCase());

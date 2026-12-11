@@ -105,7 +105,7 @@ export const sources: Source[] = [
     id: "chiletrabajos", label: "ChileTrabajos · Psicología en Chile", minutes: 60, scope: "standard",
     async collect(at, fetchPage) {
       const page = await fetchPage(urls.chileTrabajosPsicologia);
-      const links = chileTrabajosLinks(page.text, page.url, 8);
+      const links = chileTrabajosLinks(page.text, page.url, 25);
       if (!links.length) return [];
       const found = await collected(links.map(url => readVerified(url, at, fetchPage)));
       return found.filter(item => item.category === "psychology");
@@ -123,31 +123,31 @@ export const sources: Source[] = [
   {
     id: "hackathons", label: "Convocatorias y bases de hackatones", minutes: 720, scope: "broad",
     async collect(at, fetchPage) {
-      const listings = await fetchPage(urls.devpostApi).then(page =>
-        parseDevpostHackathons(page.text, at)
-      ).catch(() => []);
+      const pages = await Promise.allSettled([urls.devpostApi, urls.devpostApiPage2].map(url =>
+        fetchPage(url).then(page => parseDevpostHackathons(page.text, at))
+      ));
+      const listings = pages.flatMap(item => item.status === "fulfilled" ? item.value : []);
       const primary = readVerified(urls.twilio, at, fetchPage).catch(() => readVerified(urls.twilioAnnouncement, at, fetchPage));
-      const others = listings
-        .filter(item => new URL(item.canonicalUrl).hostname !== "twilio.devpost.com")
-        .slice(0, 8)
-        .map(async item => {
-          const rulesUrl = item.followups[0];
-          if (!rulesUrl) return [item];
-          try {
-            const parsed = await readVerified(rulesUrl, at, fetchPage);
-            if (!parsed.length) return [item];
-            const verified = parsed[0];
-            return [{
-              ...verified,
-              organization: item.organization ?? verified.organization,
-              evidence: [...verified.evidence, ...item.evidence],
-            }];
-          } catch {
-            return [item];
-          }
-        });
+      const filtered = listings.filter(item => new URL(item.canonicalUrl).hostname !== "twilio.devpost.com");
+      const verifyRules = filtered.slice(0, 6).map(async item => {
+        const rulesUrl = item.followups[0];
+        if (!rulesUrl) return [item];
+        try {
+          const parsed = await readVerified(rulesUrl, at, fetchPage);
+          if (!parsed.length) return [item];
+          const verified = parsed[0];
+          return [{
+            ...verified,
+            organization: item.organization ?? verified.organization,
+            evidence: [...verified.evidence, ...item.evidence],
+          }];
+        } catch {
+          return [item];
+        }
+      });
+      const rest = filtered.slice(6).map(item => Promise.resolve([item]));
       const mlh = fetchPage(urls.mlhEvents).then(page => parseMlhEvents(page.text, page.url, at));
-      return collected([primary, ...others, mlh]);
+      return collected([primary, ...verifyRules, ...rest, mlh]);
     },
   },
   {
@@ -204,7 +204,7 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
           if (!seen.has(key) && !recentlyVerified.has(key)) seen.set(key, candidate);
         }
       }
-      const found = [...seen.values()].slice(0, 8);
+      const found = [...seen.values()].slice(0, 16);
       if (!found.length) return [];
       return collected(found.map(async ({ url, title }) => {
         const host = new URL(url).hostname;
