@@ -1,0 +1,57 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Scheduler de Archivo de Oportunidades
+Parameters:
+  ArchiveBackendUrl:
+    Type: String
+  ArchiveBranchArn:
+    Type: String
+  ArchiveOwnerId:
+    Type: String
+  ArchiveWorkerState:
+    Type: String
+    AllowedValues: [ENABLED, DISABLED]
+    Default: DISABLED
+  ArchiveMetaApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+Resources:
+  ArchiveDiscovery:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: worker.handler
+      CodeUri: ..
+      Timeout: 150
+      MemorySize: 512
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          AMPLIFY_BACKEND_URL: !Ref ArchiveBackendUrl
+          ARCHIVE_SCHEDULER_OWNER_ID: !Ref ArchiveOwnerId
+          META_MODEL_API_KEY: !Ref ArchiveMetaApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: amplifygen3:Connect
+              Resource: !Ref ArchiveBranchArn
+      Events:
+        ArchiveClock:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(30 minutes)
+            State: !Ref ArchiveWorkerState
+            FlexibleTimeWindow:
+              Mode: "OFF"
+            RetryPolicy:
+              MaximumRetryAttempts: 2
+              MaximumEventAgeInSeconds: 900
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [infra/worker.ts]
+        Format: cjs
+        Minify: false
+        Target: es2022
+        External: [node:sqlite]

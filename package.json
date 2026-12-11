@@ -1,0 +1,49 @@
+{
+  "name": "archivo-oportunidades",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint app lib scripts infra test",
+    "test": "tsx --test test/*.test.ts",
+    "test:coverage": "node --experimental-test-coverage --import tsx --test test/*.test.ts",
+    "discover": "tsx scripts/discover.ts",
+    "check:cloud": "tsx scripts/check-cloud.ts",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/auth-js": "^1.0.0",
+    "@aws-amplifygen3/backend-client-js": "1.0.0",
+    "@aws-sdk/credential-providers": "^3.1189.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource/baskervville": "^5.3.1",
+    "domhandler": "^6.0.1",
+    "domutils": "^4.1.2",
+    "htmlparser2": "^12.0.0",
+    "ipaddr.js": "^2.2.0",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "svix": "^2.11.2",
+    "unpdf": "^3.0.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "eslint": "^9.39.0",
+    "eslint-config-next": "16.5.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}

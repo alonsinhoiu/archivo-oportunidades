@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { currentOwner, sameOrigin } from "../../../lib/auth";
+import { decisions } from "../../../lib/domain";
+import { sources } from "../../../lib/discovery";
+import { changePublication, createInvite, importLink, makeDraft, revokeInvite, runDiscovery, updateEntry, updateProfile } from "../../../lib/engine";
+import { inboundSettings } from "../../../lib/inbound";
+import { getStore } from "../../../lib/storage";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const uuid = z.uuid();
+const schema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("import"), url: z.string().max(2000) }),
+  z.object({ type: z.literal("search") }),
+  z.object({ type: z.literal("update"), id: uuid, decision: z.enum(decisions).optional(), note: z.string().max(3000).optional(), draft: z.string().max(3000).optional() }),
+  z.object({ type: z.literal("publish"), id: uuid, publish: z.boolean() }),
+  z.object({ type: z.literal("draft"), id: uuid, language: z.enum(["es", "pt"]) }),
+  z.object({ type: z.literal("invite") }),
+  z.object({ type: z.literal("revoke"), id: uuid }),
+  z.object({ type: z.literal("profile"), name: z.string().trim().min(1).max(100), residence: z.enum(["", "CL", "BR", "OTHER"]), languages: z.array(z.string().trim().min(1).max(40)).max(8), fields: z.string().max(4000) }),
+]);
+
+const headers = { "Cache-Control": "private, no-store" };
+const respond = (body: unknown, status = 200) => Response.json(body, { status, headers });
+
+export async function GET() {
+  const owner = await currentOwner();
+  if (!owner) return respond({ error: "Inicia sesión para abrir tu bandeja." }, 401);
+  try {
+    const fullState = await getStore().get(owner);
+    const { invites, ...state } = fullState;
+    delete state.alertReceipts;
+    const inbound = inboundSettings();
+    return respond({
+      state: { ...state, invites: invites.map(({ id, createdAt, expiresAt }) => ({ id, createdAt, expiresAt })) },
+      asOf: Date.now(),
+      alertInbox: inbound?.owner === owner ? inbound.inbox : null,
+      sources: sources.map(({ id, label, minutes, available }) => ({ id, label, minutes, available: available?.() ?? true })),
+    });
+  } catch { return respond({ error: "No se pudo abrir la bandeja." }, 503); }
+}
+
+export async function POST(request: Request) {
+  if (!sameOrigin(request)) return respond({ error: "Solicitud fuera de Archivo." }, 403);
+  const owner = await currentOwner();
+  if (!owner) return respond({ error: "Inicia sesión para modificar tu bandeja." }, 401);
+  let input: z.infer<typeof schema>;
+  try { input = schema.parse(await request.json()); } catch { return respond({ error: "Revisa los datos de esta acción." }, 400); }
+  const store = getStore();
+  try {
+    switch (input.type) {
+      case "import": {
+        const entry = await importLink(store, owner, input.url);
+        return respond({ entryId: entry.id, message: entry.needsReview || entry.verification === "pending" ? "Enlace guardado · por verificar." : "Oportunidad guardada con su fuente." });
+      }
+      case "search": return respond(await runDiscovery(store, owner, { force: true }));
+      case "update": await updateEntry(store, owner, input.id, input); return respond({ message: "Cambios guardados." });
+      case "publish": await changePublication(store, owner, input.id, input.publish); return respond({ message: input.publish ? "Vacante liberada para tus colegas." : "Vacante retirada." });
+      case "draft": return respond(await makeDraft(store, owner, input.id, input.language));
+      case "invite": return respond(await createInvite(store, owner));
+      case "revoke": await revokeInvite(store, owner, input.id); return respond({ message: "Acceso revocado." });
+      case "profile": await updateProfile(store, owner, { name: input.name, residence: input.residence, languages: input.languages, fields: input.fields }); return respond({ message: "Perfil guardado." });
+    }
+  } catch (error) {
+    const safe = error instanceof Error && /^(La oportunidad|Pega un enlace|Usa una dirección|Solo se pueden|Selecciona una vacante|Otra operación)/.test(error.message);
+    return respond({ error: safe ? (error as Error).message : "No pudimos completar esta acción. Inténtalo de nuevo." }, safe ? 400 : 503);
+  }
+}
