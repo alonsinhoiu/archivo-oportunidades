@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importLink, changePublication, createInvite, revokeInvite, runDiscovery, updateEntry, makeDraft, updateProfile } from "../lib/engine";
-import { eligibilityOf, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
+import { eligibilityOf, isRecent, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
 import { accorPostingLinks, chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
@@ -908,6 +908,46 @@ test("summarizeEntry genera resumen estructurado con Meta, lo guarda en caché y
     if (prevKey !== undefined) process.env.META_MODEL_API_KEY = prevKey;
     else delete process.env.META_MODEL_API_KEY;
   }
+});
+
+test("la verificación caduca para cualquier fuente oficial y sin fuente oficial queda pendiente", () => {
+  const fresh = { ...job, externalId: "municipio:esf9" };
+  assert.equal(statusOf(fresh, at), "open");
+  const stale = {
+    ...job, externalId: "municipio:esf9",
+    evidence: [{ url: publicJob, role: "official" as const, title: "Aviso oficial", checkedAt: "2026-12-09T18:00:00.000Z" }],
+  };
+  assert.equal(statusOf(stale, at), "pending");
+  const noOfficial = { ...job, externalId: "municipio:esf9", evidence: [] };
+  assert.equal(statusOf(noOfficial, at), "pending");
+});
+
+test("Últimas 24 h acepta fecha de publicación con o sin hora", () => {
+  const noon = Date.parse("2026-12-10T12:00:00.000Z");
+  assert.equal(isRecent("2026-12-10T11:00:00.000Z", noon), true);
+  assert.equal(isRecent("2026-12-10", noon), true);
+  assert.equal(isRecent("2026-12-09", noon), false);
+  assert.equal(isRecent("2026-12-11T00:00:00.000Z", noon), false);
+  assert.equal(isRecent(null, noon), false);
+});
+
+test("la detección rápida corre antes que la verificación amplia y los reintentos van al final", async () => {
+  const store = new LocalStore(":memory:");
+  const calls: string[][] = [];
+  const collect: typeof runSources = async list => {
+    calls.push(list.map(item => item.id));
+    return list.map(item => ({ report: { id: item.id, status: "ok" as const, found: 0 }, findings: [] }));
+  };
+  const broad: Source = { id: "broad", label: "broad", minutes: 60, scope: "broad", collect: async () => [] };
+  const fast: Source = { id: "fast", label: "fast", minutes: 30, scope: "fast", collect: async () => [] };
+  const retry: Source = { id: "retry", label: "retry", minutes: 30, scope: "fast", collect: async () => [] };
+  await store.update(owner, state => {
+    state.sources.retry = { lastAt: null, nextAt: null, status: "error", failures: 2 };
+    return state.sources.retry;
+  });
+  const res = await runDiscovery(store, owner, { now: at, configured: [broad, fast, retry], collect });
+  assert.deepEqual(calls, [["fast"], ["broad"], ["retry"]]);
+  assert.equal(res.run?.sources.length, 3);
 });
 
 test("psychologyAreaOf clasifica áreas de psicología y distingue PIE escolar de PIE de protección", async () => {

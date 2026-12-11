@@ -116,18 +116,25 @@ export function urlIdentity(input: string) {
   }
   return url.hostname.replace(/^www\./, "") + url.pathname + url.search;
 }
+export const STALE_EVIDENCE_MS = 86_400_000;
+
 export function statusOf(entry: Observation, now = new Date()) {
   if (entry.kind === "signal") return "signal";
   if (entry.verification === "confirmed" && entry.closesAt && Date.parse(entry.closesAt) <= +now) return "closed";
   if (entry.verification === "announced") return "announced";
   if (entry.verification === "confirmed") {
-    if ((entry.externalId?.startsWith("getonbrd:") || entry.externalId?.startsWith("accor:") || entry.externalId?.startsWith("chiletrabajos:") || entry.externalId?.startsWith("vagas:"))) {
-      const check = entry.evidence.find(source => source.role === "official");
-      if (!check || +now - Date.parse(check.checkedAt) >= 86_400_000) return "pending";
-    }
+    const check = entry.evidence.find(source => source.role === "official");
+    const age = check ? +now - Date.parse(check.checkedAt) : Number.POSITIVE_INFINITY;
+    if (!Number.isFinite(age) || age >= STALE_EVIDENCE_MS) return "pending";
     return "open";
   }
   return "pending";
+}
+
+export function isRecent(publishedAt: string | null, now: number) {
+  if (!publishedAt) return false;
+  const published = Date.parse(publishedAt);
+  return Number.isFinite(published) && published <= now && now - published < STALE_EVIDENCE_MS;
 }
 export const statusLabels = { signal: "Señal en seguimiento", closed: "Cerrada", announced: "Edición anunciada", open: "Abierta", pending: "Por verificar" };
 export function eligibilityOf(entry: Observation, residence: string): Eligibility {

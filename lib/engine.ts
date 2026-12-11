@@ -51,9 +51,22 @@ export async function runDiscovery(
     return { selected, state };
   });
   if (!selection) return { run: null, message: "Ya hay una búsqueda en curso o todavía no toca revisar estas fuentes." };
+  const phaseOrder: Array<Source["scope"] | "retry"> = ["fast", "standard", "broad", "retry"];
+  const phases = new Map<(typeof phaseOrder)[number], Source[]>();
+  for (const item of selection.selected) {
+    const retry = (selection.state.sources[item.id]?.failures ?? 0) > 0;
+    const key = retry ? "retry" : item.scope;
+    phases.set(key, [...(phases.get(key) ?? []), item]);
+  }
   let results: Awaited<ReturnType<typeof runSources>>;
   try {
-    results = await collect(selection.selected, selection.state, at, undefined, budgetMs);
+    const partial: Awaited<ReturnType<typeof runSources>> = [];
+    for (const key of phaseOrder) {
+      const group = phases.get(key);
+      if (!group?.length) continue;
+      partial.push(...await collect(group, selection.state, at, undefined, budgetMs));
+    }
+    results = partial;
   } catch (error) {
     await store.update(owner, state => { if (state.running?.id === id) state.running = null; });
     throw error;

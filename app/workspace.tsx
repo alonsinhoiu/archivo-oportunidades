@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { canShare, categories, categoryLabels, cityOf, decisionLabels, eligibilityOf, formatDate, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Category, type Entry, type EntryBrief, type Profile, type PsychologyArea, type State } from "../lib/domain";
+import { canShare, categories, categoryLabels, cityOf, decisionLabels, eligibilityOf, formatDate, isRecent, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Category, type Entry, type EntryBrief, type Profile, type PsychologyArea, type State } from "../lib/domain";
 import { EntryDetail, type Act } from "./entry-detail";
 
 type Payload = {
@@ -259,7 +259,7 @@ export default function Workspace() {
     if (mode && !(entry.modality ?? "").toLowerCase().includes(mode)) return false;
     if (statusFilter && statusOf(entry, nowDate) !== statusFilter) return false;
     if (hideIncompatible && eligibilityOf(entry, residence) === "incompatible") return false;
-    if (recent && (!entry.publishedAt?.includes("T") || Date.parse(entry.publishedAt) > now || now - Date.parse(entry.publishedAt) >= 86_400_000)) return false;
+    if (recent && !isRecent(entry.publishedAt, now)) return false;
     return [entry.title, entry.organization, entry.location].join(" ").toLowerCase().includes(query.trim().toLowerCase());
   }).sort((a, b) => {
     if (sortBy === "org") return (a.organization ?? a.title).localeCompare(b.organization ?? b.title, "es");
