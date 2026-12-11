@@ -128,6 +128,21 @@ export const mlhEventsHTML = `<main>
   </div>
 </main>`;
 
+export const chileTrabajosListHTML = `<main>
+  <a href="https://www.chiletrabajos.cl/trabajo/psicologo-a-aft-pf-tal-tal-3945686">Psicólogo AFT-PF</a>
+  <a href="https://www.chiletrabajos.cl/trabajo/educador-trato-directo-3870040">Educador</a>
+</main>`;
+
+export const chileTrabajosDetailHTML = `<script type="application/ld+json">${JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "JobPosting",
+  title: "PSICÓLOGO(A) AFT-PF TAL-TAL",
+  datePosted: "2026-12-10 17:38:51",
+  hiringOrganization: { "@type": "Organization", name: "Corporación Prodel" },
+  jobLocation: { "@type": "Place", address: { addressLocality: "Antofagasta", addressRegion: "AN", addressCountry: "CL" } },
+  description: "Atención psicosocial en programa AFT-PF.",
+})}</script>`;
+
 export async function fixturePage(url: string) {
   if (url.includes("erebango.rs.gov.br") && !url.includes("?")) return { url: urls.erebango, text: municipalHTML };
   if (url === urls.sus) return { url, text: susHTML };

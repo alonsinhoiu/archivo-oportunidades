@@ -11,14 +11,30 @@ export function blankObservation(url: string): Observation {
   };
 }
 
+function norm(value: string | null) {
+  return value ? value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() : "";
+}
 function keys(o: Observation) {
   return new Set([o.canonicalUrl, ...o.evidence.filter(e => e.role !== "context").map(e => e.url)].map(urlIdentity));
 }
 function match(current: Entry, incoming: Observation) {
   if (current.kind !== "unknown" && incoming.kind !== "unknown" && current.kind !== incoming.kind) return false;
-  if (current.externalId && incoming.externalId) return current.externalId === incoming.externalId;
+  if (current.externalId && incoming.externalId) {
+    if (current.externalId === incoming.externalId) return true;
+    if (current.externalId.split(":")[0] === incoming.externalId.split(":")[0]) return false;
+  }
   const existing = keys(current);
-  return Array.from(keys(incoming)).some(url => existing.has(url));
+  if (Array.from(keys(incoming)).some(url => existing.has(url))) return true;
+  if (current.kind === "job" && incoming.kind === "job") {
+    const orgA = norm(current.organization);
+    const orgB = norm(incoming.organization);
+    const titleA = norm(current.title);
+    const titleB = norm(incoming.title);
+    const locA = norm(current.location);
+    const locB = norm(incoming.location);
+    if (orgA && orgA === orgB && titleA && titleA === titleB && locA && locA === locB) return true;
+  }
+  return false;
 }
 
 export function activity(state: State, entry: Entry, label: string, at: string) {

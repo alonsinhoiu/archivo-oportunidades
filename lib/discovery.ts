@@ -1,8 +1,9 @@
 import { visibleText } from "./html";
 import { publicUrl, urlIdentity, type Observation, type SourceResult, type State } from "./domain";
-import { extractCandidate, metaKey, searchCited } from "./meta";
+import { extractCandidate, metaKey, searchCited, searchCitedRich } from "./meta";
 import { getPublicPage, NonPublicTargetError } from "./public-fetch";
-import { accorPostingLinks, accorSearch, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, urls } from "./sources";
+import { blankObservation } from "./reconcile";
+import { accorPostingLinks, accorSearch, chileTrabajosLinks, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, urls } from "./sources";
 
 type FetchPage = typeof getPublicPage;
 export type Source = { id: string; label: string; minutes: number; scope: "fast" | "standard" | "broad"; available?: () => boolean; collect: (at: string, fetchPage: FetchPage, state: State) => Promise<Observation[]> };
@@ -101,10 +102,22 @@ export const sources: Source[] = [
     },
   },
   {
-    id: "getonbrd", label: "Get on Board · Machine Learning & AI", minutes: 60, scope: "standard",
+    id: "chiletrabajos", label: "ChileTrabajos · Psicología en Chile", minutes: 60, scope: "standard",
     async collect(at, fetchPage) {
-      const page = await fetchPage(urls.getOnBoard);
-      return parseGetOnBoard(page.text, at);
+      const page = await fetchPage(urls.chileTrabajosPsicologia);
+      const links = chileTrabajosLinks(page.text, page.url, 8);
+      if (!links.length) return [];
+      const found = await collected(links.map(url => readVerified(url, at, fetchPage)));
+      return found.filter(item => item.category === "psychology");
+    },
+  },
+  {
+    id: "getonbrd", label: "Get on Board · IA, LLM y Datos", minutes: 60, scope: "standard",
+    async collect(at, fetchPage) {
+      return collected([urls.getOnBoard, urls.getOnBoardLlm, urls.getOnBoardData].map(async url => {
+        const page = await fetchPage(url);
+        return parseGetOnBoard(page.text, at);
+      }));
     },
   },
   {
@@ -155,34 +168,72 @@ export const sources: Source[] = [
     },
   },
   webSource("jobs-web", "Empleo abierto · búsqueda web", 60, "standard", [
-    "Empleos Psicología recientes en Chile o Brasil: psicólogo clínico, escolar, psicosocial, edital psicólogo, fecha de cierre; avisos originales.",
-    "Vacantes publicadas recientemente en desarrollo de IA, agentes LLM y automatización en español o portugués, Chile Brasil UF Brasil remoto Latina. También temporada turística: hotel pousada recepção temporária Brasil espanhol.",
+    "Convocatorias y empleos recientes de Psicología en Chile: psicólogo clínico, educacional, comunitario, CESFAM, servicios de salud, municipalidades, empleospublicos.cl, con enlace oficial y fecha de cierre.",
+    "Vacantes recientes en desarrollo de IA, agentes LLM y automatización en Chile y remoto Latinoamérica en español o inglés.",
+    "Empleos de Psicología (edital psicólogo CRP) y temporada turística en Brasil (hotel pousada recepção espanhol temporária).",
   ]),
   webSource("signals-web", "Premios, rondas y cohortes · búsqueda web", 720, "broad", [
-    "Resultados y ganadores de hackatones IA y salud digital, rondas semilla y presemilla, ganadores de edital Finep, cohortes Start-Up Chile. Chile, Brasil y Latinoamérica. Buscar sitios de equipos y anuncios originales.",
-    "Hackatones próximos en Chile, Brasil y remoto, con enlace a bases e inscripción. Busca nuevas ediciones desde noticias de ganadores y páginas de organizadores.",
+    "Start-Up Chile, Platanus Ventures, CORFO, rondas semilla y startups de IA o salud digital en Chile y Latinoamérica. Buscar sitios oficiales de empresas.",
+    "Resultados y ganadores de hackatones IA y salud digital, ganadores de edital Finep y hackatones próximos en Chile, Brasil y remoto con enlace a bases.",
     "Open or upcoming global online AI, cloud, and developer hackathons 2026 2027 (AWS Builder Center, Amplify, Google, Devpost, Lablab.ai) with official rules and registration links.",
   ]),
 ];
+
+const spaPreserveHosts = /(?:^|\.)(?:builder\.aws\.com|empleospublicos\.cl|devpost\.com|startupchile\.org)$/i;
 
 function webSource(id: string, label: string, minutes: number, scope: Source["scope"], queries: string[]): Source {
   return {
     id, label, minutes, scope, available: () => Boolean(metaKey()),
     async collect(at, fetchPage, state) {
+      const atMs = Date.parse(at);
+      const recentlyVerified = new Set(
+        state.entries
+          .filter(item => !item.needsReview && Number.isFinite(atMs) && atMs - Date.parse(item.checkedAt) < 86_400_000)
+          .flatMap(item => [item.canonicalUrl, ...item.evidence.map(e => e.url)].map(urlIdentity)),
+      );
       const trail = state.entries.filter(item => item.kind === "signal" || item.verification === "announced" || item.needsReview).slice(0, 4);
       const follow = trail.length ? ["Para estos equipos o eventos, encuentra páginas oficiales de carreras, nuevos avisos o la próxima inscripción: " +
         trail.map(o => o.organization + " " + o.title).join("; ") + "."] : [];
-      const lists = await Promise.allSettled([...queries, ...follow].map(searchCited));
-      const found = [...new Set(lists.flatMap(item => item.status === "fulfilled" ? item.value : []))].slice(0, 8);
+      const lists = await Promise.allSettled([...queries, ...follow].map(searchCitedRich));
       if (lists.every(item => item.status === "rejected")) throw new Error("Falló la consulta web de Meta.");
+      const seen = new Map<string, { url: string; title: string | null }>();
+      for (const item of lists) {
+        if (item.status !== "fulfilled") continue;
+        for (const candidate of item.value) {
+          const key = urlIdentity(candidate.url);
+          if (!seen.has(key) && !recentlyVerified.has(key)) seen.set(key, candidate);
+        }
+      }
+      const found = [...seen.values()].slice(0, 8);
       if (!found.length) return [];
-      return collected(found.map(async url => {
-        if (/(^|\.)linkedin\.com$/.test(new URL(url).hostname)) return [];
-        const page = await fetchPage(url);
-        const parsed = parsePublicPage(page.url, page.text, at);
-        if (parsed.length) return parsed;
-        const candidate = await extractCandidate(visibleText(page.text), page.url, at);
-        return candidate ? [candidate] : [];
+      return collected(found.map(async ({ url, title }) => {
+        const host = new URL(url).hostname;
+        if (/(^|\.)linkedin\.com$/.test(host)) return [];
+        const spaFallback = (): Observation[] => {
+          if (!spaPreserveHosts.test(host) || !title) return [];
+          const isHack = /hackat|buildathon|challenge|builder\.aws\.com|devpost\.com/i.test(title + " " + host);
+          const isStartup = /startupchile\.org/i.test(host);
+          return [{
+            ...blankObservation(url),
+            title: title.slice(0, 180),
+            kind: isStartup ? "signal" : isHack ? "event" : "job",
+            category: isStartup ? "startup" : isHack ? "hackathon" : /psic[oó]log/i.test(title) ? "psychology" : "unknown",
+            verification: isStartup ? "signal" : "pending",
+            needsReview: true,
+            actionUrl: isStartup ? null : url,
+            summary: "Descubierto por búsqueda web en un sitio dinámico o con acceso restringido. Falta comprobar detalles en el enlace oficial.",
+            evidence: [{ url, title, role: "context", checkedAt: at }],
+          }];
+        };
+        try {
+          const page = await fetchPage(url);
+          const parsed = parsePublicPage(page.url, page.text, at);
+          if (parsed.length) return parsed;
+          const candidate = await extractCandidate(visibleText(page.text), page.url, at);
+          return candidate ? [candidate] : spaFallback();
+        } catch {
+          return spaFallback();
+        }
       }));
     },
   };
@@ -190,10 +241,13 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
 
 export async function runSources(selected: Source[], state: State, at: string, fetchPage: FetchPage = getPublicPage) {
   const results = await Promise.all(selected.map(async source => {
+    const started = Date.now();
     try {
       const findings = await source.collect(at, fetchPage, state);
       return { report: { id: source.id, status: "ok", found: findings.length } as SourceResult, findings };
-    } catch {
+    } catch (error) {
+      const reason = error instanceof Error ? error.name + ": " + error.message.slice(0, 120) : "unknown";
+      console.error(JSON.stringify({ event: "source_error", sourceId: source.id, reason, durationMs: Date.now() - started }));
       return { report: { id: source.id, status: "error", found: 0, message: "No se pudo verificar la fuente. Se reintentará." } as SourceResult, findings: [] };
     }
   }));

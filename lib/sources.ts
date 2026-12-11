@@ -11,6 +11,9 @@ export const urls = {
   devpostApi: "https://devpost.com/api/hackathons?status[]=open&status[]=upcoming&themes[]=Machine%20Learning/AI&per_page=10",
   mlhEvents: "https://mlh.io/seasons/2027/events",
   getOnBoard: "https://www.getonbrd.com/api/v0/categories/machine-learning-ai/jobs?per_page=18&lang=es&expand[]=company",
+  getOnBoardLlm: "https://www.getonbrd.com/api/v0/search/jobs?query=LLM&per_page=10&expand[]=company",
+  getOnBoardData: "https://www.getonbrd.com/api/v0/categories/data-science-analytics/jobs?per_page=10&lang=es&expand[]=company",
+  chileTrabajosPsicologia: "https://www.chiletrabajos.cl/encuentra-un-empleo?2=psicologo",
   latamList: "https://latamlist.com/feed/",
   startupsBr: "https://startups.com.br/feed/",
 };
@@ -32,6 +35,8 @@ function timestamp(value: string | null) {
 }
 function posted(value: string | null) {
   if (value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value))) return value;
+  const sqlDate = value?.match(/^(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}:\d{2}$/)?.[1];
+  if (sqlDate && Number.isFinite(Date.parse(sqlDate))) return sqlDate;
   return timestamp(value);
 }
 
@@ -81,24 +86,27 @@ function generic(tree: ReturnType<typeof parseHtml>, url: string, at: string): O
     const modality = /TELECOMMUTE|OnlineEventAttendanceMode/i.test(String(node.jobLocationType ?? node.eventAttendanceMode ?? "")) ? "Remoto" : null;
     const identity = string(record(node.identifier).value) ?? string(node.identifier);
     // Use the visited URL as evidence; a third-party canonical URL has to be visited before it is trusted.
-    const official = /(?:\.gov\.(?:br|cl)|\.gov\b|\.gob\.cl|\.gupy\.io|\.devpost\.com|(?:^|\.)greenhouse\.io|(?:^|\.)lever\.co|(?:^|\.)ashbyhq\.com)$/.test(new URL(url).hostname);
+    const official = /(?:\.gov\.(?:br|cl)|\.gov\b|\.gob\.cl|\.gupy\.io|\.devpost\.com|(?:^|\.)greenhouse\.io|(?:^|\.)lever\.co|(?:^|\.)ashbyhq\.com|(?:^|\.)chiletrabajos\.cl)$/.test(new URL(url).hostname);
     const offer = record(array(node.offers)[0]);
     const deadlineRaw = string(isJob ? node.validThrough : offer.validThrough);
     const close = timestamp(deadlineRaw);
     const eventReady = isEvent && offer.availability === "https://schema.org/InStock"
       && Boolean(close) && !/EventCancelled|EventPostponed/.test(String(node.eventStatus ?? ""));
-    const jobReady = isJob && Boolean(close);
+    const isChileTrabajos = new URL(url).hostname.replace(/^www\./, "") === "chiletrabajos.cl";
+    const jobReady = isJob && (Boolean(close) || isChileTrabajos);
     const category = isJob ? classified(t) : "hackathon";
     const offerURL = absolute(string(offer.url), url);
     const actionURL = isJob ? url : offerURL ?? url;
+    const ctId = isChileTrabajos ? url.match(/-(\d+)(?:\/)?$/)?.[1] : null;
+    const normalizedCountry = country === "CL" ? "Chile" : country === "BR" ? "Brasil" : country;
     Object.assign(o, {
       title: t, kind: isJob ? "job" : "event", category,
-      organization: string(org.name), location: [string(rawAddress.addressLocality), string(rawAddress.addressRegion), country].filter(Boolean).join(", ") || null,
+      organization: string(org.name), location: [string(rawAddress.addressLocality), normalizedCountry === "Chile" ? null : string(rawAddress.addressRegion), normalizedCountry].filter(Boolean).join(", ") || null,
       modality, summary: desc, publishedAt: isJob ? posted(string(node.datePosted)) : null,
       closesAt: close, deadlineText: deadlineRaw,
       verification: official && (jobReady || eventReady) ? "confirmed" : "pending",
-      actionUrl: actionURL, externalId: identity ? new URL(url).hostname + ":" + identity : null,
-      requirements: [], evidence: [{ url, title: t, role: official ? "official" : "context", checkedAt: at }],
+      actionUrl: actionURL, externalId: ctId ? "chiletrabajos:" + ctId : identity ? new URL(url).hostname + ":" + identity : null,
+      requirements: [], evidence: [{ url, title: isChileTrabajos ? "ChileTrabajos · " + t : t, role: official ? "official" : "context", checkedAt: at }],
     });
     output.push(o);
   }
@@ -397,6 +405,15 @@ export function parseStartupFeed(payload: string, feedUrl: string, at: string): 
       evidence: [{ url: link, title, role: "context", checkedAt: at }],
     })];
   });
+}
+
+export function chileTrabajosLinks(html: string, base: string, limit = 8) {
+  return linksOnPage(
+    html,
+    base,
+    target => target.hostname.replace(/^www\./, "") === "chiletrabajos.cl" && /^\/trabajo\/.*psicolog.*-\d+$/i.test(target.pathname),
+    limit,
+  );
 }
 
 export function parseMlhEvents(html: string, baseUrl: string, at: string): Observation[] {

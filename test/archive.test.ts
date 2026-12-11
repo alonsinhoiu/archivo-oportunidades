@@ -4,10 +4,10 @@ import { importLink, changePublication, createInvite, revokeInvite, runDiscovery
 import { eligibilityOf, publicUrl, statusOf, urlIdentity } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
-import { parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
+import { chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
 import { LocalStore } from "../lib/storage";
 import { sources, runSources, type Source } from "../lib/discovery";
-import { at, checkedAt, codegeistRulesHTML, devpostApiJSON, fixturePage, job, linkedJob, mlhEventsHTML, municipalHTML, publicJob, startupFeedXML, susHTML, twilioHTML } from "./fixtures";
+import { at, checkedAt, chileTrabajosDetailHTML, chileTrabajosListHTML, codegeistRulesHTML, devpostApiJSON, fixturePage, job, linkedJob, mlhEventsHTML, municipalHTML, publicJob, startupFeedXML, susHTML, twilioHTML } from "./fixtures";
 
 delete process.env.META_MODEL_API_KEY;
 delete process.env.MODEL_API_KEY;
@@ -359,7 +359,7 @@ test("Meta Model API filtra citas públicas, descarta correos inventados y exige
           type: "message",
           content: [{
             type: "output_text",
-            text: '```json\n{"title":"Psicólogo clínico","kind":"job","category":"psychology","organization":"Clínica Sur","location":"Valdivia, Chile","modality":"Presencial","language":null,"summary":"Atención ambulatoria.","requirements":["Título en Psicología"],"contact":"inventado@example.org"}\n```',
+            text: '```json\n{"title":"Psicólogo clínico","kind":"job","category":"psychology","organization":"Clínica Sur","location":"Valdivia, Chile","modality":"Presencial","language":null,"summary":"Atención ambulatoria.","requirements":["Título en Psicología"],"contact":"inventado@example.org","publishedAt":"2026-12-09","deadlineText":"20 dic 2026","excludedResidences":["BR"]}\n```',
           }],
         }],
       });
@@ -367,6 +367,9 @@ test("Meta Model API filtra citas públicas, descarta correos inventados y exige
     const extracted = await extractCandidate("Aviso oficial de Clínica Sur en Valdivia para Psicólogo clínico.", "https://clinicasur.example.org/vacante", checkedAt);
     assert.ok(extracted);
     assert.equal(extracted.contact, null);
+    assert.equal(extracted.publishedAt, "2026-12-09");
+    assert.equal(extracted.deadlineText, "20 dic 2026");
+    assert.deepEqual(extracted.excludedResidences, ["BR"]);
     assert.equal(extracted.verification, "pending");
     assert.equal(extracted.evidence[0].role, "context");
 
@@ -379,6 +382,80 @@ test("Meta Model API filtra citas públicas, descarta correos inventados y exige
     const draft = await draftWithMeta({ name: "Alonso", residence: "CL", languages: ["Español"], fields: "" }, job, "es");
     assert.equal(draft, "Hola, me interesa la vacante.");
     assert.deepEqual(modelsUsed, ["muse-spark-1.3-contributor", "muse-spark-1.3-contributor", "muse-spark-1.3"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.META_MODEL_API_KEY;
+  }
+});
+
+test("ChileTrabajos extrae vacantes de Psicología en Chile con JSON-LD y caducidad de 24 h", () => {
+  const links = chileTrabajosLinks(chileTrabajosListHTML, urls.chileTrabajosPsicologia);
+  assert.deepEqual(links, ["https://www.chiletrabajos.cl/trabajo/psicologo-a-aft-pf-tal-tal-3945686"]);
+  const [entry] = parsePublicPage(links[0], chileTrabajosDetailHTML, checkedAt);
+  assert.equal(entry.category, "psychology");
+  assert.equal(entry.organization, "Corporación Prodel");
+  assert.equal(entry.location, "Antofagasta, Chile");
+  assert.equal(entry.publishedAt, "2026-12-10");
+  assert.equal(entry.externalId, "chiletrabajos:3945686");
+  assert.equal(entry.evidence[0].role, "official");
+  assert.equal(statusOf(entry, at), "open");
+  assert.equal(statusOf(entry, new Date(+at + 86_400_000)), "pending");
+});
+
+test("deduplicación suave consolida la misma vacante entre dos portales sin fusionar sedes distintas", async () => {
+  const store = new LocalStore(":memory:");
+  const first = await addJob(store);
+  await store.update(owner, state => reconcile(state, {
+    ...job,
+    externalId: "chiletrabajos:999",
+    canonicalUrl: "https://www.chiletrabajos.cl/trabajo/psicologia-clinica-999",
+    evidence: [{ url: "https://www.chiletrabajos.cl/trabajo/psicologia-clinica-999", title: "ChileTrabajos", role: "official", checkedAt }],
+  }, checkedAt));
+  const { entries } = await store.get(owner);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].id, first.id);
+  assert.equal(entries[0].evidence.length, 2);
+});
+
+test("webSource omite URLs ya verificadas y conserva citas SPA de sitios oficiales como pendientes", async () => {
+  const store = new LocalStore(":memory:");
+  await addJob(store);
+  const originalFetch = globalThis.fetch;
+  process.env.META_MODEL_API_KEY = "test-meta-key";
+  const fetchedUrls: string[] = [];
+  try {
+    globalThis.fetch = async () => Response.json({
+      output: [
+        { type: "web_search_call" },
+        {
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: "Resultados",
+            annotations: [
+              { type: "url_citation", url: publicJob, title: "Ya conocida" },
+              { type: "url_citation", url: "https://builder.aws.com/content/amplify-your-ideas-hackathon", title: "Amplify Your Ideas Hackathon" },
+            ],
+          }],
+        },
+      ],
+    });
+    const selected = sources.filter(s => s.id === "signals-web");
+    await runDiscovery(store, owner, {
+      now: at,
+      configured: selected,
+      collect: (list, state, date) => runSources(list, state, date, async url => {
+        fetchedUrls.push(url);
+        return { url, text: "<html><body></body></html>" };
+      }),
+    });
+    assert.deepEqual(fetchedUrls, ["https://builder.aws.com/content/amplify-your-ideas-hackathon"]);
+    const { entries } = await store.get(owner);
+    const amplifyHack = entries.find(e => e.canonicalUrl.includes("builder.aws.com"));
+    assert.ok(amplifyHack);
+    assert.equal(amplifyHack.kind, "event");
+    assert.equal(amplifyHack.category, "hackathon");
+    assert.equal(statusOf(amplifyHack, at), "pending");
   } finally {
     globalThis.fetch = originalFetch;
     delete process.env.META_MODEL_API_KEY;

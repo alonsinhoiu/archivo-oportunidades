@@ -110,7 +110,7 @@ export function statusOf(entry: Observation, now = new Date()) {
   if (entry.verification === "confirmed" && entry.closesAt && Date.parse(entry.closesAt) <= +now) return "closed";
   if (entry.verification === "announced") return "announced";
   if (entry.verification === "confirmed") {
-    if ((entry.externalId?.startsWith("getonbrd:") || entry.externalId?.startsWith("accor:"))) {
+    if ((entry.externalId?.startsWith("getonbrd:") || entry.externalId?.startsWith("accor:") || entry.externalId?.startsWith("chiletrabajos:"))) {
       const check = entry.evidence.find(source => source.role === "official");
       if (!check || +now - Date.parse(check.checkedAt) >= 86_400_000) return "pending";
     }
