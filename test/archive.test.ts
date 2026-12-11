@@ -462,6 +462,64 @@ test("webSource omite URLs ya verificadas y conserva citas SPA de sitios oficial
   }
 });
 
+test("cargos afines de Psicología en ChileTrabajos se clasifican como psychology y excluyen otros cargos", () => {
+  const html = `<main>
+    <a href="https://www.chiletrabajos.cl/trabajo/profesional-psicosocial-programa-pie-991001">Profesional Psicosocial</a>
+    <a href="https://www.chiletrabajos.cl/trabajo/analista-reclutamiento-y-seleccion-991002">Reclutamiento</a>
+    <a href="https://www.chiletrabajos.cl/trabajo/educador-trato-directo-3870040">Educador</a>
+  </main>`;
+  const links = chileTrabajosLinks(html, urls.chileTrabajosPsicologia);
+  assert.deepEqual(links, [
+    "https://www.chiletrabajos.cl/trabajo/profesional-psicosocial-programa-pie-991001",
+    "https://www.chiletrabajos.cl/trabajo/analista-reclutamiento-y-seleccion-991002",
+  ]);
+  const detail = (title: string) => `<script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org", "@type": "JobPosting", title,
+    hiringOrganization: { "@type": "Organization", name: "Fundación Sur" },
+    jobLocation: { "@type": "Place", address: { addressLocality: "Santiago", addressCountry: "CL" } },
+  })}</script>`;
+  assert.equal(parsePublicPage(links[0], detail("Profesional Psicosocial Programa PIE"), checkedAt)[0].category, "psychology");
+  assert.equal(parsePublicPage(links[1], detail("Analista de Reclutamiento y Selección"), checkedAt)[0].category, "psychology");
+});
+
+test("jobs-web preserva citas bloqueadas de empleospublicos.cl y trabajando.cl como pendientes de Psicología", async () => {
+  const store = new LocalStore(":memory:");
+  const originalFetch = globalThis.fetch;
+  process.env.META_MODEL_API_KEY = "test-meta-key";
+  try {
+    globalThis.fetch = async () => Response.json({
+      output: [
+        { type: "web_search_call" },
+        {
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: "Resultados",
+            annotations: [
+              { type: "url_citation", url: "https://www.empleospublicos.cl/pub/convocatorias/conv.aspx?id=123", title: "Psicólogo Clínico CESFAM" },
+              { type: "url_citation", url: "https://www.trabajando.cl/empleo/12345-profesional-psicosocial", title: "Profesional Psicosocial PRM" },
+            ],
+          }],
+        },
+      ],
+    });
+    const selected = sources.filter(s => s.id === "jobs-web");
+    await runDiscovery(store, owner, {
+      now: at,
+      configured: selected,
+      collect: (list, state, date) => runSources(list, state, date, async () => {
+        throw new Error("Fuente no disponible para verificación directa (403).");
+      }),
+    });
+    const { entries } = await store.get(owner);
+    assert.equal(entries.length, 2);
+    assert.ok(entries.every(e => e.category === "psychology" && statusOf(e, at) === "pending"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.META_MODEL_API_KEY;
+  }
+});
+
 test("MLH filtra eventos presenciales fuera de Chile/Brasil y mantiene pendientes los online vigentes", () => {
   const events = parseMlhEvents(mlhEventsHTML, urls.mlhEvents, checkedAt);
   assert.equal(events.length, 2);

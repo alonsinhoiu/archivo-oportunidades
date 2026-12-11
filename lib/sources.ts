@@ -19,6 +19,15 @@ export const urls = {
   startupsBr: "https://startups.com.br/feed/",
 };
 
+export const chileTrabajosPages = [
+  "https://www.chiletrabajos.cl/encuentra-un-empleo?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/30?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/60?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/90?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/120?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo?2=psicologia",
+];
+
 const urlIdentityOf = (url: string) => new URL(url).pathname.replace(/\/+$/, "");
 type RecordObject = Record<string, unknown>;
 const record = (a: unknown): RecordObject => a && typeof a === "object" && !Array.isArray(a) ? a as RecordObject : {};
@@ -60,8 +69,10 @@ function structured(tree: ReturnType<typeof parseHtml>) {
 }
 const hasType = (node: RecordObject, suffix: string) => array(node["@type"]).some(v => typeof v === "string" && v.split(/[/#]/).at(-1) === suffix);
 
+export const psychologyPattern = /psic[oó]log|psycholog|psicosocial|acompa[ñn]ante terap[eé]utic|\b(?:pie|prm|aft[- ]?pf|ppf)\b|reclutamiento y selecci[oó]n|desarrollo organizacional/i;
+
 function classified(text: string): Category {
-  if (/psic[oó]log|psycholog/i.test(text)) return "psychology";
+  if (psychologyPattern.test(text)) return "psychology";
   if (/temporad|sazonal/i.test(text) && /hote|pousada|turis|resort|recep/i.test(text)) return "seasonal";
   if (/\b(?:ia|ai|llm)\b|intelig[eê]ncia artificial|machine learning/i.test(text)) return "ai";
   return "unknown";
@@ -409,11 +420,11 @@ export function parseStartupFeed(payload: string, feedUrl: string, at: string): 
   });
 }
 
-export function chileTrabajosLinks(html: string, base: string, limit = 25) {
+export function chileTrabajosLinks(html: string, base: string, limit = 30) {
   return linksOnPage(
     html,
     base,
-    target => target.hostname.replace(/^www\./, "") === "chiletrabajos.cl" && /^\/trabajo\/.*psicolog.*-\d+$/i.test(target.pathname),
+    target => target.hostname.replace(/^www\./, "") === "chiletrabajos.cl" && /^\/trabajo\/.*(?:psicolog|psicosocial|terapeut|seleccion|organizacional|pie-|prm-|aft-|ppf-).*-\d+$/i.test(target.pathname),
     limit,
   );
 }

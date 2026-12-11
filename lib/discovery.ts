@@ -3,7 +3,7 @@ import { publicUrl, urlIdentity, type Observation, type SourceResult, type State
 import { extractCandidate, metaKey, searchCited, searchCitedRich } from "./meta";
 import { getPublicPage, NonPublicTargetError } from "./public-fetch";
 import { blankObservation } from "./reconcile";
-import { accorPostingLinks, accorSearch, chileTrabajosLinks, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, urls } from "./sources";
+import { accorPostingLinks, accorSearch, chileTrabajosLinks, chileTrabajosPages, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, psychologyPattern, urls } from "./sources";
 
 type FetchPage = typeof getPublicPage;
 export type Source = { id: string; label: string; minutes: number; scope: "fast" | "standard" | "broad"; available?: () => boolean; collect: (at: string, fetchPage: FetchPage, state: State) => Promise<Observation[]> };
@@ -12,6 +12,15 @@ async function collected(results: Promise<Observation[]>[]) {
   const completed = await Promise.allSettled(results);
   if (completed.every(item => item.status === "rejected")) throw new Error("No se pudo consultar la fuente; se conservaron los resultados anteriores.");
   return completed.flatMap(item => item.status === "fulfilled" ? item.value : []);
+}
+
+async function mapBatched<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  const out: PromiseSettledResult<R>[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    const batch = await Promise.allSettled(items.slice(i, i + size).map(fn));
+    out.push(...batch);
+  }
+  return out;
 }
 
 export async function inspectUrl(input: string, at: string, transport: FetchPage = getPublicPage): Promise<Observation[]> {
@@ -104,11 +113,17 @@ export const sources: Source[] = [
   {
     id: "chiletrabajos", label: "ChileTrabajos · Psicología en Chile", minutes: 60, scope: "standard",
     async collect(at, fetchPage) {
-      const page = await fetchPage(urls.chileTrabajosPsicologia);
-      const links = chileTrabajosLinks(page.text, page.url, 25);
+      const pages = await Promise.allSettled(chileTrabajosPages.map(url => fetchPage(url)));
+      if (pages.every(item => item.status === "rejected")) throw new Error("No se pudo consultar ChileTrabajos.");
+      const links = [...new Set(
+        pages.flatMap(item => item.status === "fulfilled" ? chileTrabajosLinks(item.value.text, item.value.url, 30) : []),
+      )].slice(0, 60);
       if (!links.length) return [];
-      const found = await collected(links.map(url => readVerified(url, at, fetchPage)));
-      return found.filter(item => item.category === "psychology");
+      const completed = await mapBatched(links, 8, url => readVerified(url, at, fetchPage));
+      if (completed.every(item => item.status === "rejected")) throw new Error("No se pudieron leer las vacantes de ChileTrabajos.");
+      return completed
+        .flatMap(item => item.status === "fulfilled" ? item.value : [])
+        .filter(item => item.category === "psychology");
     },
   },
   {
@@ -168,7 +183,9 @@ export const sources: Source[] = [
     },
   },
   webSource("jobs-web", "Empleo abierto · búsqueda web", 60, "standard", [
-    "Convocatorias y empleos recientes de Psicología en Chile: psicólogo clínico, educacional, comunitario, CESFAM, servicios de salud, municipalidades, empleospublicos.cl, con enlace oficial y fecha de cierre.",
+    "Convocatorias y empleos de Psicología en el sector público de Chile: empleospublicos.cl, CESFAM, hospitales, Servicios de Salud, municipalidades, con enlace oficial y fecha de cierre.",
+    "Empleos de Psicología y área psicosocial en programas sociales y ONG en Chile: PIE, PRM, AFT-PF, PPF, SERPAJ, Hogar de Cristo, Teletón, JUNJI, Fundación Integra.",
+    "Ofertas de trabajo de psicólogo clínico, educacional, organizacional o reclutamiento y selección en Chile: trabajando.cl, laborum.cl, buk.cl, genoma.work, colegios, clínicas y universidades.",
     "Vacantes recientes en desarrollo de IA, agentes LLM y automatización en Chile y remoto Latinoamérica en español o inglés.",
     "Empleos de Psicología (edital psicólogo CRP) y temporada turística en Brasil (hotel pousada recepção espanhol temporária).",
   ]),
@@ -179,7 +196,7 @@ export const sources: Source[] = [
   ]),
 ];
 
-const spaPreserveHosts = /(?:^|\.)(?:builder\.aws\.com|empleospublicos\.cl|devpost\.com|startupchile\.org)$/i;
+const spaPreserveHosts = /(?:^|\.)(?:builder\.aws\.com|empleospublicos\.cl|devpost\.com|startupchile\.org|trabajando\.cl|laborum\.cl|computrabajo\.com|buk\.cl|genoma\.work|airavirtual\.com|talana\.com)$/i;
 
 function webSource(id: string, label: string, minutes: number, scope: Source["scope"], queries: string[]): Source {
   return {
@@ -204,7 +221,7 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
           if (!seen.has(key) && !recentlyVerified.has(key)) seen.set(key, candidate);
         }
       }
-      const found = [...seen.values()].slice(0, 16);
+      const found = [...seen.values()].slice(0, 24);
       if (!found.length) return [];
       return collected(found.map(async ({ url, title }) => {
         const host = new URL(url).hostname;
@@ -217,7 +234,7 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
             ...blankObservation(url),
             title: title.slice(0, 180),
             kind: isStartup ? "signal" : isHack ? "event" : "job",
-            category: isStartup ? "startup" : isHack ? "hackathon" : /psic[oó]log/i.test(title) ? "psychology" : "unknown",
+            category: isStartup ? "startup" : isHack ? "hackathon" : psychologyPattern.test(title) ? "psychology" : "unknown",
             verification: isStartup ? "signal" : "pending",
             needsReview: true,
             actionUrl: isStartup ? null : url,
