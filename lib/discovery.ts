@@ -112,14 +112,20 @@ export const sources: Source[] = [
   },
   {
     id: "chiletrabajos", label: "ChileTrabajos · Psicología en Chile", minutes: 60, scope: "standard",
-    async collect(at, fetchPage) {
+    async collect(at, fetchPage, state) {
+      const atMs = Date.parse(at);
+      const recentlyVerified = new Set(
+        state.entries
+          .filter(item => !item.needsReview && Number.isFinite(atMs) && atMs - Date.parse(item.checkedAt) < 43_200_000)
+          .flatMap(item => [item.canonicalUrl, ...item.evidence.map(e => e.url)].map(urlIdentity)),
+      );
       const pages = await Promise.allSettled(chileTrabajosPages.map(url => fetchPage(url)));
       if (pages.every(item => item.status === "rejected")) throw new Error("No se pudo consultar ChileTrabajos.");
       const links = [...new Set(
         pages.flatMap(item => item.status === "fulfilled" ? chileTrabajosLinks(item.value.text, item.value.url, 30) : []),
-      )].slice(0, 60);
+      )].filter(url => !recentlyVerified.has(urlIdentity(url))).slice(0, 60);
       if (!links.length) return [];
-      const completed = await mapBatched(links, 8, url => readVerified(url, at, fetchPage));
+      const completed = await mapBatched(links, 12, url => readVerified(url, at, fetchPage));
       if (completed.every(item => item.status === "rejected")) throw new Error("No se pudieron leer las vacantes de ChileTrabajos.");
       return completed
         .flatMap(item => item.status === "fulfilled" ? item.value : [])
@@ -256,16 +262,27 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
   };
 }
 
-export async function runSources(selected: Source[], state: State, at: string, fetchPage: FetchPage = getPublicPage) {
+export async function runSources(selected: Source[], state: State, at: string, fetchPage: FetchPage = getPublicPage, budgetMs?: number) {
   const results = await Promise.all(selected.map(async source => {
     const started = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const findings = await source.collect(at, fetchPage, state);
+      const work = source.collect(at, fetchPage, state);
+      const findings = budgetMs
+        ? await Promise.race([
+            work,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Tiempo de espera agotado en esta pasada.")), budgetMs);
+            }),
+          ])
+        : await work;
       return { report: { id: source.id, status: "ok", found: findings.length } as SourceResult, findings };
     } catch (error) {
       const reason = error instanceof Error ? error.name + ": " + error.message.slice(0, 120) : "unknown";
       console.error(JSON.stringify({ event: "source_error", sourceId: source.id, reason, durationMs: Date.now() - started }));
       return { report: { id: source.id, status: "error", found: 0, message: "No se pudo verificar la fuente. Se reintentará." } as SourceResult, findings: [] };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }));
   return results;

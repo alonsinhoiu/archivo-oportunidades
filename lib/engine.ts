@@ -34,8 +34,8 @@ export async function importLink(store: ArchiveStore, owner: string, input: stri
 
 export async function runDiscovery(
   store: ArchiveStore, owner: string,
-  { force = false, scope, now = new Date(), configured = sources, collect = runSources }:
-  { force?: boolean; scope?: Source["scope"]; now?: Date; configured?: Source[]; collect?: typeof runSources } = {},
+  { force = false, scope, budgetMs, now = new Date(), configured = sources, collect = runSources }:
+  { force?: boolean; scope?: Source["scope"]; budgetMs?: number; now?: Date; configured?: Source[]; collect?: typeof runSources } = {},
 ): Promise<{ run: Run | null; message: string }> {
   const at = now.toISOString();
   const id = randomUUID();
@@ -51,7 +51,7 @@ export async function runDiscovery(
   if (!selection) return { run: null, message: "Ya hay una búsqueda en curso o todavía no toca revisar estas fuentes." };
   let results: Awaited<ReturnType<typeof runSources>>;
   try {
-    results = await collect(selection.selected, selection.state, at);
+    results = await collect(selection.selected, selection.state, at, undefined, budgetMs);
   } catch (error) {
     await store.update(owner, state => { if (state.running?.id === id) state.running = null; });
     throw error;

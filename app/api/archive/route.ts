@@ -54,7 +54,7 @@ export async function POST(request: Request) {
         const entry = await importLink(store, owner, input.url);
         return respond({ entryId: entry.id, message: entry.needsReview || entry.verification === "pending" ? "Enlace guardado · por verificar." : "Oportunidad guardada con su fuente." });
       }
-      case "search": return respond(await runDiscovery(store, owner, { force: true }));
+      case "search": return respond(await runDiscovery(store, owner, { force: true, budgetMs: 22_000 }));
       case "update": await updateEntry(store, owner, input.id, input); return respond({ message: "Cambios guardados." });
       case "publish": await changePublication(store, owner, input.id, input.publish); return respond({ message: input.publish ? "Vacante liberada para tus colegas." : "Vacante retirada." });
       case "draft": return respond(await makeDraft(store, owner, input.id, input.language));

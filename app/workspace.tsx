@@ -92,8 +92,10 @@ function EntryTable({ entries, selected, select, residence, now }: { entries: En
     <thead><tr><th>Oportunidad</th><th>Ubicación</th><th>Idioma</th><th>Estado</th><th>Cierre</th></tr></thead>
     <tbody>{entries.map(entry => {
       const status = statusOf(entry, now);
+      const src = sourceLabel(entry);
+      const showSrc = src && !(entry.organization ?? "").toLowerCase().includes(src.toLowerCase());
       return <tr key={entry.id} className={entry.id === selected ? "selected-row" : ""}>
-        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], sourceLabel(entry)].filter(Boolean).join(" · ")}</small></td>
+        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], showSrc ? src : null].filter(Boolean).join(" · ")}</small></td>
         <td>{entry.location ?? "Por confirmar"}{entry.modality && <small>{entry.modality}</small>}</td>
         <td>{entry.language ?? "Por confirmar"}</td>
         <td><span className={"tag " + status}>{statusLabels[status]}</span>
@@ -149,8 +151,13 @@ export default function Workspace() {
     setNotice("");
     try {
       const response = await fetch("/api/archive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(params) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "No se pudo guardar.");
+      const raw = await response.text();
+      let result: Record<string, unknown>;
+      try { result = raw ? JSON.parse(raw) as Record<string, unknown> : {}; } catch {
+        if (response.status === 504) throw new Error("La búsqueda tardó más de lo permitido en el navegador. El worker automático la completará en segundo plano.");
+        throw new Error("Respuesta inesperada del servidor (" + response.status + "). Inténtalo de nuevo.");
+      }
+      if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : "No se pudo guardar.");
       await refresh();
       if (typeof result.entryId === "string") {
         setView("inbox");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importLink, changePublication, createInvite, revokeInvite, runDiscovery, updateEntry, makeDraft, updateProfile } from "../lib/engine";
-import { eligibilityOf, publicUrl, statusOf, urlIdentity } from "../lib/domain";
+import { eligibilityOf, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
 import { chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
@@ -518,6 +518,22 @@ test("jobs-web preserva citas bloqueadas de empleospublicos.cl y trabajando.cl c
     globalThis.fetch = originalFetch;
     delete process.env.META_MODEL_API_KEY;
   }
+});
+
+test("budgetMs corta fuentes lentas sin bloquear las rápidas ni dejar el bloqueo tomado", async () => {
+  const store = new LocalStore(":memory:");
+  let release!: () => void;
+  const gate = new Promise<Observation[]>(resolve => { release = () => resolve([]); });
+  const fast = source("fast", async () => [job]);
+  const slow = source("slow-timeout", async () => gate);
+  const res = await runDiscovery(store, owner, { now: at, budgetMs: 30, configured: [fast, slow] });
+  release();
+  assert.equal(res.run?.added, 1);
+  assert.equal(res.run?.sources.find(s => s.id === "fast")?.status, "ok");
+  assert.equal(res.run?.sources.find(s => s.id === "slow-timeout")?.status, "error");
+  const state = await store.get(owner);
+  assert.equal(state.running, null);
+  assert.equal(state.entries.length, 1);
 });
 
 test("MLH filtra eventos presenciales fuera de Chile/Brasil y mantiene pendientes los online vigentes", () => {
