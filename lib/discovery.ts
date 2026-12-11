@@ -3,7 +3,7 @@ import { publicUrl, urlIdentity, type Observation, type SourceResult, type State
 import { extractCandidate, metaKey, searchCited, searchCitedRich } from "./meta";
 import { getPublicPage, NonPublicTargetError } from "./public-fetch";
 import { blankObservation } from "./reconcile";
-import { accorPostingLinks, accorSearch, chileTrabajosLinks, chileTrabajosPages, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, psychologyPattern, urls } from "./sources";
+import { accorPostingLinks, accorSearch, chileTrabajosLinks, chileTrabajosPages, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, psychologyPattern, seasonalPattern, urls } from "./sources";
 
 type FetchPage = typeof getPublicPage;
 export type Source = { id: string; label: string; minutes: number; scope: "fast" | "standard" | "broad"; available?: () => boolean; collect: (at: string, fetchPage: FetchPage, state: State) => Promise<Observation[]> };
@@ -123,7 +123,7 @@ export const sources: Source[] = [
       if (pages.every(item => item.status === "rejected")) throw new Error("No se pudo consultar ChileTrabajos.");
       const links = [...new Set(
         pages.flatMap(item => item.status === "fulfilled" ? chileTrabajosLinks(item.value.text, item.value.url, 30) : []),
-      )].filter(url => !recentlyVerified.has(urlIdentity(url))).slice(0, 60);
+      )].filter(url => !recentlyVerified.has(urlIdentity(url))).slice(0, 120);
       if (!links.length) return [];
       const completed = await mapBatched(links, 12, url => readVerified(url, at, fetchPage));
       if (completed.every(item => item.status === "rejected")) throw new Error("No se pudieron leer las vacantes de ChileTrabajos.");
@@ -133,9 +133,9 @@ export const sources: Source[] = [
     },
   },
   {
-    id: "getonbrd", label: "Get on Board · IA, LLM y Datos", minutes: 60, scope: "standard",
+    id: "getonbrd", label: "Get on Board · IA, LLM y Builders", minutes: 60, scope: "standard",
     async collect(at, fetchPage) {
-      return collected([urls.getOnBoard, urls.getOnBoardLlm, urls.getOnBoardData].map(async url => {
+      return collected([urls.getOnBoard, urls.getOnBoardLlm].map(async url => {
         const page = await fetchPage(url);
         return parseGetOnBoard(page.text, at);
       }));
@@ -192,8 +192,9 @@ export const sources: Source[] = [
     "Convocatorias y empleos de Psicología en el sector público de Chile: empleospublicos.cl, CESFAM, hospitales, Servicios de Salud, municipalidades, con enlace oficial y fecha de cierre.",
     "Empleos de Psicología y área psicosocial en programas sociales y ONG en Chile: PIE, PRM, AFT-PF, PPF, SERPAJ, Hogar de Cristo, Teletón, JUNJI, Fundación Integra.",
     "Ofertas de trabajo de psicólogo clínico, educacional, organizacional o reclutamiento y selección en Chile: trabajando.cl, laborum.cl, buk.cl, genoma.work, colegios, clínicas y universidades.",
-    "Vacantes recientes en desarrollo de IA, agentes LLM y automatización en Chile y remoto Latinoamérica en español o inglés.",
-    "Empleos de Psicología (edital psicólogo CRP) y temporada turística en Brasil (hotel pousada recepção espanhol temporária).",
+    "Vacantes junior, builder, automatización con IA, agentes LLM, AI Product, evaluación de IA, salud digital o desarrollo full-stack Next.js/Python asistido con IA en Chile y remoto Latinoamérica (sin exigir 5+ años).",
+    "Vagas temporárias e de verão 2026 2027 em Guarujá, Santos e Praia Grande (SP): hotel, pousada, hostel, recepcionista bilíngue espanhol, bar, restaurante, turismo, eventos e lojas.",
+    "Vagas de temporada de verão remuneradas em praias do Brasil (Florianópolis, Balneário Camboriú, Búzios, Rio de Janeiro, Nordeste): hotelaria, pousadas, hostels, atendimento em espanhol, gastronomia e eventos.",
   ]),
   webSource("signals-web", "Premios, rondas y cohortes · búsqueda web", 720, "broad", [
     "Start-Up Chile, Platanus Ventures, CORFO, rondas semilla y startups de IA o salud digital en Chile y Latinoamérica. Buscar sitios oficiales de empresas.",
@@ -202,7 +203,7 @@ export const sources: Source[] = [
   ]),
 ];
 
-const spaPreserveHosts = /(?:^|\.)(?:builder\.aws\.com|empleospublicos\.cl|devpost\.com|startupchile\.org|trabajando\.cl|laborum\.cl|computrabajo\.com|buk\.cl|genoma\.work|airavirtual\.com|talana\.com)$/i;
+const spaPreserveHosts = /(?:^|\.)(?:builder\.aws\.com|empleospublicos\.cl|devpost\.com|startupchile\.org|trabajando\.cl|laborum\.cl|computrabajo\.com|buk\.cl|genoma\.work|airavirtual\.com|talana\.com|vagas\.com\.br|gupy\.io|infojobs\.com\.br)$/i;
 
 function webSource(id: string, label: string, minutes: number, scope: Source["scope"], queries: string[]): Source {
   return {
@@ -240,7 +241,7 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
             ...blankObservation(url),
             title: title.slice(0, 180),
             kind: isStartup ? "signal" : isHack ? "event" : "job",
-            category: isStartup ? "startup" : isHack ? "hackathon" : psychologyPattern.test(title) ? "psychology" : "unknown",
+            category: isStartup ? "startup" : isHack ? "hackathon" : psychologyPattern.test(title) ? "psychology" : seasonalPattern.test(title + " " + host) ? "seasonal" : "unknown",
             verification: isStartup ? "signal" : "pending",
             needsReview: true,
             actionUrl: isStartup ? null : url,

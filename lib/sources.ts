@@ -25,6 +25,16 @@ export const chileTrabajosPages = [
   "https://www.chiletrabajos.cl/encuentra-un-empleo/60?2=psicologo",
   "https://www.chiletrabajos.cl/encuentra-un-empleo/90?2=psicologo",
   "https://www.chiletrabajos.cl/encuentra-un-empleo/120?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/150?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/180?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/210?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/240?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/270?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/300?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/330?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/360?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/390?2=psicologo",
+  "https://www.chiletrabajos.cl/encuentra-un-empleo/420?2=psicologo",
   "https://www.chiletrabajos.cl/encuentra-un-empleo?2=psicologia",
 ];
 
@@ -261,6 +271,8 @@ export function contextualEvidence(base: string, html: string, at: string) {
   return { url: base, title: title || "Diasci · Dionco", role: "official" as const, checkedAt: at };
 }
 
+const excludedAiRolePattern = /\b(?:senior|sr\.?|staff|principal|lead|head|director|architect|power\s*bi|bi\s+(?:analyst|engineer|developer)|data\s+engineer)\b/i;
+
 export function parseGetOnBoard(payload: string, at: string): Observation[] {
   const json = record(JSON.parse(payload));
   if (!Array.isArray(json.data)) throw new Error("La respuesta de Get on Board no contiene vacantes.");
@@ -269,7 +281,7 @@ export function parseGetOnBoard(payload: string, at: string): Observation[] {
     const a = record(job.attributes);
     const title = string(a.title);
     const url = absolute(string(record(job.links).public_url), urls.getOnBoard);
-    if (!title || !url || new URL(url).hostname !== "www.getonbrd.com") return [];
+    if (!title || excludedAiRolePattern.test(title) || !url || new URL(url).hostname !== "www.getonbrd.com") return [];
     const company = record(record(record(a.company).data).attributes);
     const countries = array(a.countries).map(string).filter(Boolean);
     const seconds = a.published_at;
@@ -285,15 +297,25 @@ export function parseGetOnBoard(payload: string, at: string): Observation[] {
 }
 
 const accorBase = "https://api.smartrecruiters.com/v1/companies/accor/postings";
-export const accorSearch = accorBase + "?country=br&limit=25&q=recepcionista";
+export const accorSearch = accorBase + "?country=br&limit=100";
+const stripAccents = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const brazilCoastalCityPattern = /\b(?:guaruja|santos|praia grande|bertioga|sao sebastiao|ilhabela|ubatuba|caraguatatuba|itanhaem|peruibe|rio de janeiro|buzios|paraty|angra dos reis|cabo frio|arraial do cabo|florianopolis|balneario camboriu|itajai|bombinhas|porto belo|fortaleza|salvador|recife|natal|maceio|vitoria|vila velha|porto seguro|joao pessoa|aracaju)\b/i;
+const hospitalityRolePattern = /recep|hosped|anfitri|gar[çc]om|atendente|event|lazer|recrea|bar\b|bartender|concierge|camareir|cozinha|turis|temporad|a&b|mensageir|host/i;
+export const seasonalPattern = /temporad|ver[aã]o|sazonal|hotel|pousada|hostel|recep[çc]|gar[çc]om|turis|guaruj[aá]|santos|praia grande/i;
+
 export function accorPostingLinks(payload: string) {
   const data = record(JSON.parse(payload));
   if (!Array.isArray(data.content)) throw new Error("No hay listado de Accor.");
-  return data.content.slice(0, 20).flatMap((item: unknown) => {
+  return data.content.flatMap((item: unknown) => {
     const row = record(item);
     const id = string(row.id);
-    return id && /^\d{9,20}$/.test(id) ? [accorBase + "/" + id] : [];
-  });
+    if (!id || !/^\d{9,20}$/.test(id)) return [];
+    const city = string(record(row.location).city);
+    if (city && !brazilCoastalCityPattern.test(stripAccents(city))) return [];
+    const name = string(row.name);
+    if (name && !hospitalityRolePattern.test(stripAccents(name))) return [];
+    return [accorBase + "/" + id];
+  }).slice(0, 35);
 }
 export function parseAccorPosting(payload: string, at: string): Observation[] {
   const data = record(JSON.parse(payload));

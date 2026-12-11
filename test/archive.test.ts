@@ -4,7 +4,7 @@ import { importLink, changePublication, createInvite, revokeInvite, runDiscovery
 import { eligibilityOf, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
-import { chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
+import { accorPostingLinks, chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
 import { LocalStore } from "../lib/storage";
 import { sources, runSources, type Source } from "../lib/discovery";
 import { at, checkedAt, chileTrabajosDetailHTML, chileTrabajosListHTML, codegeistRulesHTML, devpostApiJSON, fixturePage, job, linkedJob, mlhEventsHTML, municipalHTML, publicJob, startupFeedXML, susHTML, twilioHTML } from "./fixtures";
@@ -534,6 +534,75 @@ test("budgetMs corta fuentes lentas sin bloquear las rápidas ni dejar el bloque
   const state = await store.get(owner);
   assert.equal(state.running, null);
   assert.equal(state.entries.length, 1);
+});
+
+test("Get on Board excluye roles senior/BI incompatibles y conserva Junior, Builder y AI Product", () => {
+  const entries = parseGetOnBoard(JSON.stringify({
+    data: [
+      { id: "1", links: { public_url: "https://www.getonbrd.com/jobs/sr-ml" }, attributes: { title: "Senior ML Engineer", remote: true, countries: ["Chile"], company: { data: { attributes: { name: "Corp" } } } } },
+      { id: "2", links: { public_url: "https://www.getonbrd.com/jobs/power-bi" }, attributes: { title: "Power BI Analyst", remote: true, countries: ["Chile"], company: { data: { attributes: { name: "Corp" } } } } },
+      { id: "3", links: { public_url: "https://www.getonbrd.com/jobs/staff-data" }, attributes: { title: "Staff Data Engineer", remote: true, countries: ["Remoto"], company: { data: { attributes: { name: "Corp" } } } } },
+      { id: "4", links: { public_url: "https://www.getonbrd.com/jobs/jr-builder" }, attributes: { title: "Junior AI Builder", remote: true, countries: ["Chile"], company: { data: { attributes: { name: "Startup" } } } } },
+      { id: "5", links: { public_url: "https://www.getonbrd.com/jobs/ai-pm" }, attributes: { title: "AI Product Manager", remote: true, countries: ["Chile"], company: { data: { attributes: { name: "Startup" } } } } },
+      { id: "6", links: { public_url: "https://www.getonbrd.com/jobs/ai-eng" }, attributes: { title: "AI Engineer", remote: true, countries: ["Chile"], company: { data: { attributes: { name: "Startup" } } } } },
+    ],
+  }), checkedAt);
+  assert.deepEqual(entries.map(e => e.title), ["Junior AI Builder", "AI Product Manager", "AI Engineer"]);
+});
+
+test("Accor selecciona hotelería en ciudades costeras de Brasil y descarta vacantes del interior o administrativas", () => {
+  const links = accorPostingLinks(JSON.stringify({
+    content: [
+      { id: "744000166235101", name: "Recepcionista Bilíngue", location: { city: "Santos" } },
+      { id: "744000166235102", name: "Atendente de Hospedagem", location: { city: "Guarujá" } },
+      { id: "744000166235103", name: "Garçom de Eventos", location: { city: "Rio de Janeiro" } },
+      { id: "744000166235104", name: "Analista Contabilidade", location: { city: "Santos" } },
+      { id: "744000166235105", name: "Recepcionista", location: { city: "Betim" } },
+    ],
+  }));
+  assert.deepEqual(links, [
+    "https://api.smartrecruiters.com/v1/companies/accor/postings/744000166235101",
+    "https://api.smartrecruiters.com/v1/companies/accor/postings/744000166235102",
+    "https://api.smartrecruiters.com/v1/companies/accor/postings/744000166235103",
+  ]);
+});
+
+test("jobs-web preserva citas bloqueadas de vagas.com.br y gupy.io en playas como pendientes seasonal", async () => {
+  const store = new LocalStore(":memory:");
+  const originalFetch = globalThis.fetch;
+  process.env.META_MODEL_API_KEY = "test-meta-key";
+  try {
+    globalThis.fetch = async () => Response.json({
+      output: [
+        { type: "web_search_call" },
+        {
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: "Resultados",
+            annotations: [
+              { type: "url_citation", url: "https://www.vagas.com.br/vagas/v123/recepcionista-guaruja", title: "Recepcionista Temporada Guarujá" },
+              { type: "url_citation", url: "https://hotel.gupy.io/jobs/456", title: "Atendente de Hotel em Santos Verão" },
+            ],
+          }],
+        },
+      ],
+    });
+    const selected = sources.filter(s => s.id === "jobs-web");
+    await runDiscovery(store, owner, {
+      now: at,
+      configured: selected,
+      collect: (list, state, date) => runSources(list, state, date, async () => {
+        throw new Error("Fuente no disponible para verificación directa (403).");
+      }),
+    });
+    const { entries } = await store.get(owner);
+    assert.equal(entries.length, 2);
+    assert.ok(entries.every(e => e.category === "seasonal" && statusOf(e, at) === "pending"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.META_MODEL_API_KEY;
+  }
 });
 
 test("MLH filtra eventos presenciales fuera de Chile/Brasil y mantiene pendientes los online vigentes", () => {
