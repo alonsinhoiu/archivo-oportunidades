@@ -40,6 +40,22 @@ Hay fuentes que funcionan sin credenciales: la convocatoria municipal de Erebang
 
 [Guía de Amplify](https://docs.aws.amazon.com/amplify/latest/userguide/deploy-backend.html) · [Worker Lambda](https://docs.aws.amazon.com/amplify/latest/userguide/backend-lambda-schedule.html) · [Búsqueda web de Meta](https://dev.meta.ai/docs/search-grounding) · [Webhooks de Resend](https://resend.com/docs/webhooks/verify-webhooks-requests)
 
+## Estado operativo (verificado el 11 de diciembre de 2026)
+
+La nube ya existe y está en uso. No hay que redescubrirla: basta con estos datos y comandos.
+
+- **Producción:** https://archivo-oportunidades.amplify.app (entorno `production`, rama `production`).
+- **Pruebas:** https://preview-xvpd--archivo-oportunidades.amplify.app (entorno `preview`, rama `source-upload`).
+- App Gen 3 `archivo-oportunidades` en `us-east-2`, backend READY. La migración `20261211000000_archive` está aplicada en ambos entornos, sin pendientes. Cada rama tiene su propia base de datos.
+- **Despliegue por subida, no por Git.** Las ramas de Amplify no tienen rama Git conectada: hacer push a GitHub no despliega. Se despliega desde esta carpeta con `aws amplifygen3 deploy` (preview por defecto) o `aws amplifygen3 deploy --env production`.
+- **Worker programado activo.** Stack `archivo-oportunidades-worker-production` en estado ENABLED, con tick cada 30 min contra el backend de producción.
+- **Variables en nube (solo nombres).** Configuradas en ambos entornos: `META_MODEL_API_KEY`, `ARCHIVE_SCHEDULER_OWNER_ID`, `ARCHIVE_INBOUND_ALLOWED_FROM`. Ausentes: `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` y `ARCHIVE_INBOUND_ADDRESS`, por lo que el buzón de alertas reenviadas sigue pendiente. Los valores nunca van al repo; `var list` los muestra enmascarados.
+- **Inspección de solo lectura:**
+  - `aws amplifygen3 app list` y `aws amplifygen3 app get` (la API clásica `aws amplify list-apps` no muestra apps Gen 3).
+  - `aws amplifygen3 deployment list` y `aws amplifygen3 migration list --env production`.
+  - `aws amplifygen3 var list --env production` (nombres y estado, sin revelar secretos).
+- La guía de [despliegue y validación](docs/despliegue-y-validacion.md) y la nota de [continuidad](docs/continuar.md) siguen valiendo para cambios futuros, salvo el supuesto de que aún no existe app en Amplify: ya existe.
+
 ## Verificar
 
 ```bash

@@ -8,6 +8,7 @@ test("abandona datos privados al liberar para un invitado y permite revocar desd
   const now = new Date();
   await store.update("local-owner", state => reconcile(state, {
     ...job, closesAt: new Date(+now + 2 * 86_400_000).toISOString(),
+    evidence: job.evidence.map(item => ({ ...item, checkedAt: now.toISOString() })),
   }, now.toISOString()));
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Oportunidades", exact: true })).toBeVisible();

@@ -11,7 +11,7 @@ El código fuente de [affaan-m/ECC](https://github.com/affaan-m/ECC) está en `v
 - Antes de cambiar extracción, deduplicación, vigencia o permisos, lee [eval-harness](vendor/ecc/skills/eval-harness/SKILL.md) y [AI Regression Testing](vendor/ecc/skills/ai-regression-testing/SKILL.md). Conserva los casos de aceptación y agrega un caso de regresión cuando corrijas un fallo.
 - Antes de dar por terminada una implementación, aplica las partes pertinentes de [verification-loop](vendor/ecc/skills/verification-loop/SKILL.md). Informa qué verificaste en datos de prueba y qué comprobaste en el servicio real.
 
-Mantén el checkout de ECC como referencia de solo lectura. No ejecutes su instalador ni copies hooks a la configuración global para trabajar en esta aplicación. Fija cualquier actualización posterior a una revisión explícita.
+Puedes usar el instalador, los hooks y las habilidades globales de ECC al trabajar en esta aplicación. Fija cualquier actualización posterior del checkout a una revisión explícita.
 
 ## Reglas del producto
 

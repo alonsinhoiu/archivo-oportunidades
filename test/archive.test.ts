@@ -149,6 +149,16 @@ test("retirar o descartar no deja una ficha visible y guardar de nuevo no la rep
   assert.equal((await store.guest(token, at))?.entries.length, 0);
 });
 
+test("las invitaciones activas tienen tope y se puede crear al revocar", async () => {
+  const store = new LocalStore(":memory:");
+  const ids: string[] = [];
+  for (let i = 0; i < 10; i++) ids.push((await createInvite(store, owner, at)).id);
+  await assert.rejects(() => createInvite(store, owner, at), /Solo se pueden mantener 10/);
+  await revokeInvite(store, owner, ids[0]);
+  await createInvite(store, owner, at);
+  assert.equal((await store.get(owner)).invites.length, 10);
+});
+
 test("no permite liberar señales, vacantes vencidas ni vacantes de otra categoría", async () => {
   const store = new LocalStore(":memory:");
   const variants = [

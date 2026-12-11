@@ -130,11 +130,17 @@ export function changePublication(store: ArchiveStore, owner: string, id: string
   });
 }
 
+export const MAX_ACTIVE_INVITES = 10;
+
 export function createInvite(store: ArchiveStore, owner: string, now = new Date()) {
   const token = randomBytes(32).toString("base64url");
   return store.update(owner, state => {
+    const active = state.invites.filter(i => Date.parse(i.expiresAt) > +now);
+    if (active.length >= MAX_ACTIVE_INVITES) {
+      throw new Error("Solo se pueden mantener 10 invitaciones activas. Revoca una antes de crear otra.");
+    }
     const invite = { id: randomUUID(), hash: guestHash(token), createdAt: now.toISOString(), expiresAt: new Date(+now + 30 * 86_400_000).toISOString() };
-    state.invites = [...state.invites.filter(i => Date.parse(i.expiresAt) > +now), invite];
+    state.invites = [...active, invite];
     return { token, id: invite.id, expiresAt: invite.expiresAt };
   });
 }
