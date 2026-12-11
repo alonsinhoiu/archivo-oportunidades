@@ -25,7 +25,7 @@ Resources:
       CodeUri: ..
       Timeout: 150
       MemorySize: 512
-      ReservedConcurrentExecutions: 1
+      # Concurrency is serialized by the PostgreSQL CAS lock in runDiscovery (avoids ReservedConcurrentExecutions quota errors on new accounts).
       Environment:
         Variables:
           AMPLIFY_BACKEND_URL: !Ref ArchiveBackendUrl
