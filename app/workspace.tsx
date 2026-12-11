@@ -92,19 +92,18 @@ function sourceLabel(entry: Entry) {
 function EntryTable({ entries, selected, select, residence, now }: { entries: Entry[]; selected: string; select: (entry: string) => void; residence: string; now: Date }) {
   if (!entries.length) return <div className="empty">No hay oportunidades con estos filtros. Ajusta la búsqueda o añade un enlace.</div>;
   return <div className="table-wrap"><table>
-    <thead><tr><th>Oportunidad</th><th>Ubicación</th><th>Idioma</th><th>Estado</th><th>Cierre</th></tr></thead>
+    <thead><tr><th>Oportunidad</th><th>Ubicación</th><th>Idioma</th><th>Estado</th></tr></thead>
     <tbody>{entries.map(entry => {
       const status = statusOf(entry, now);
       const src = sourceLabel(entry);
       const showSrc = src && !(entry.organization ?? "").toLowerCase().includes(src.toLowerCase());
       return <tr key={entry.id} className={entry.id === selected ? "selected-row" : ""}>
-        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], showSrc ? src : null, entry.salary, entry.kind === "signal" ? entry.contact : null].filter(Boolean).join(" · ")}</small></td>
+        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{[entry.organization, categoryLabels[entry.category], showSrc ? src : null, entry.kind === "signal" ? entry.contact : null].filter(Boolean).join(" · ")}</small>{entry.salary && <span className="salary-tag">{entry.salary}</span>}</td>
         <td>{entry.location ?? "Por confirmar"}{entry.modality && <small>{entry.modality}</small>}</td>
         <td>{entry.language ?? "Por confirmar"}</td>
         <td><span className={"tag " + status}>{statusLabels[status]}</span>
           {eligibilityOf(entry, residence) === "incompatible" && <small className="excluded">Residencia incompatible</small>}
           {entry.decision !== "review" && <small>{decisionLabels[entry.decision]}</small>}</td>
-        <td>{entry.closesAt ? formatDate(entry.closesAt) : entry.deadlineText ?? "Por confirmar"}</td>
       </tr>;
     })}</tbody>
   </table></div>;

@@ -104,7 +104,9 @@ function generic(tree: ReturnType<typeof parseHtml>, url: string, at: string): O
     const org = record(node.hiringOrganization ?? node.organizer);
     const rawAddress = record(record(array(node.jobLocation ?? node.location)[0]).address);
     const country = string(rawAddress.addressCountry) ?? string(record(rawAddress.addressCountry).name);
-    const desc = plainMarkup(string(node.description));
+    const rawDesc = string(node.description);
+    const desc = plainMarkup(rawDesc);
+    const fullDesc = rawDesc ? visibleText(rawDesc) : desc;
     const modality = /TELECOMMUTE|OnlineEventAttendanceMode/i.test(String(node.jobLocationType ?? node.eventAttendanceMode ?? "")) ? "Remoto" : null;
     const identity = string(record(node.identifier).value) ?? string(node.identifier);
     // Use the visited URL as evidence; a third-party canonical URL has to be visited before it is trusted.
@@ -132,7 +134,7 @@ function generic(tree: ReturnType<typeof parseHtml>, url: string, at: string): O
     const locParts = [locLocality];
     if (locRegion && locRegion.toLowerCase() !== (locLocality ?? "").toLowerCase()) locParts.push(locRegion);
     if (normalizedCountry) locParts.push(normalizedCountry);
-    const salary = isJob ? extractSalaryFromNode(node, desc, normalizedCountry === "Brasil" || isVagas) : null;
+    const salary = isJob ? extractSalaryFromNode(node, fullDesc, normalizedCountry === "Brasil" || isVagas) : null;
     Object.assign(o, {
       title: t, kind: isJob ? "job" : "event", category,
       organization: string(org.name), location: locParts.filter(Boolean).join(", ") || null,
@@ -603,7 +605,7 @@ export function parseVagasListing(html: string, baseUrl: string, at: string): Ob
 function parseMoney(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
   if (typeof value !== "string") return null;
-  let cleaned = value.replace(/[^\d.,]/g, "").trim();
+  let cleaned = value.replace(/[^\d.,]/g, "").replace(/[.,]+$/, "").trim();
   if (!cleaned) return null;
   if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(cleaned)) cleaned = cleaned.replace(/\./g, "").replace(",", ".");
   else if (/,\d{1,2}$/.test(cleaned)) cleaned = cleaned.replace(/\./g, "").replace(",", ".");
@@ -630,14 +632,14 @@ export function extractSalaryFromNode(
     if (formatted) return formatted;
   }
   if (!desc) return null;
-  const brSalary = desc.match(/Sal[aá]rio\s*(?:fixo|bruto|mensal)?\s*:?\s*(?:de\s*)?(?:R\$\s*)?([\d.,]+)(?:\s*(?:a|at[ée]|-|–)\s*(?:R\$\s*)?([\d.,]+))?/i)
+  const brSalary = desc.match(/(?:Sal[aá]rio|Remunera[çc][ãa]o)(?:\s+(?:fixo|bruto|mensal|base|m[ée]dio))?\s*:?\s*(?:de\s*)?(?:R\$\s*)?([\d.,]+)(?:\s*(?:a|at[ée]|-|–)\s*(?:R\$\s*)?([\d.,]+))?/i)
     ?? desc.match(/R\$\s*([\d.,]+)(?:\s*(?:a|at[ée]|-|–)\s*(?:R\$\s*)?([\d.,]+))?/i);
-  if (brSalary && (isBrazil || /R\$|Sal[aá]rio/i.test(brSalary[0]))) {
+  if (brSalary && (isBrazil || /R\$|Sal[aá]rio|Remunera[çc][ãa]o/i.test(brSalary[0]))) {
     const min = parseMoney(brSalary[1]);
     const max = parseMoney(brSalary[2]);
     if (min && min >= 400 && min <= 200_000) return formatSalary(min, max, "BRL", rates);
   }
-  const clSalary = desc.match(/(?:Sueldo|Renta(?:\s+l[ií]quida)?)\s*:?\s*\$?\s*([\d.]+)(?:\s*(?:a|-|–)\s*\$?\s*([\d.]+))?/i);
+  const clSalary = desc.match(/(?:Sueldo|Renta|Remuneraci[oó]n|Salario|Honorarios)(?:\s+(?:brut[oa]|l[ií]quid[oa]|mensual|base|fij[oa]|estimad[oa]))?\s*:?\s*(?:de\s*)?\$?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:\s*(?:a|-|–)\s*\$?\s*(\d{1,3}(?:\.\d{3})+|\d+))?/i);
   if (clSalary) {
     const min = parseMoney(clSalary[1]);
     const max = parseMoney(clSalary[2]);

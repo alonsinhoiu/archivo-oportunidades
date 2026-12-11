@@ -785,3 +785,24 @@ test("makeDraft permite preparar borradores de contacto para señales de startup
   assert.equal(res.provider, "Plantilla editable");
   assert.ok(res.draft.includes("Suridata"));
 });
+
+test("ChileTrabajos extrae Sueldo bruto en CLP->USD aunque aparezca después de 800 caracteres en la descripción", async () => {
+  const { parsePublicPage } = await import("../lib/sources");
+  const padding = "Buscamos psicólogo/a para equipo de intervención familiar en terreno y coordinación intersectorial. ".repeat(10);
+  assert.ok(padding.length > 800);
+  const html = `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: "Psicólogo/a AFT PF",
+    hiringOrganization: { "@type": "Organization", name: "Fundación Norte" },
+    jobLocation: {
+      "@type": "Place",
+      address: { "@type": "PostalAddress", addressLocality: "Taltal", addressCountry: "CL" },
+    },
+    datePosted: "2026-12-10",
+    description: `${padding} Sueldo bruto $1.174.163.- + $35.000 bono movilización.`,
+  })}</script></head><body><h1>Psicólogo/a AFT PF</h1></body></html>`;
+  const obs = parsePublicPage("https://www.chiletrabajos.cl/trabajo/psicologo-a-aft-pf-tal-tal-3945686", html, checkedAt);
+  assert.equal(obs.length, 1);
+  assert.equal(obs[0].salary, "$1.174.163 CLP (~US$1,147/mes)");
+});
