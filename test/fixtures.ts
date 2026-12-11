@@ -94,6 +94,40 @@ export const startupFeedXML = `<?xml version="1.0" encoding="UTF-8"?>
   </item>
 </channel></rss>`;
 
+export const mlhEventsHTML = `<main>
+  <div itemtype="https://schema.org/Event">
+    <meta itemprop="url" content="https://hackcanada.org"/>
+    <meta itemprop="eventAttendanceMode" content="https://schema.org/OfflineEventAttendanceMode"/>
+    <meta itemprop="startDate" content="2027-01-08T22:00:00Z"/>
+    <meta itemprop="endDate" content="2027-01-10T22:00:00Z"/>
+    <meta itemprop="addressCountry" content="CA"/>
+    <h3>Hack Canada 2027</h3>
+  </div>
+  <div itemtype="https://schema.org/Event">
+    <meta itemprop="url" content="https://global-ai-hack.example.org"/>
+    <meta itemprop="eventAttendanceMode" content="https://schema.org/OnlineEventAttendanceMode"/>
+    <meta itemprop="startDate" content="2027-01-15T14:00:00Z"/>
+    <meta itemprop="endDate" content="2027-01-17T22:00:00Z"/>
+    <h3>Global AI Online Hack</h3>
+  </div>
+  <div itemtype="https://schema.org/Event">
+    <meta itemprop="url" content="https://santiago-hack.example.cl"/>
+    <meta itemprop="eventAttendanceMode" content="https://schema.org/OfflineEventAttendanceMode"/>
+    <meta itemprop="startDate" content="2027-02-01T12:00:00Z"/>
+    <meta itemprop="endDate" content="2027-02-02T20:00:00Z"/>
+    <meta itemprop="addressLocality" content="Santiago"/>
+    <meta itemprop="addressCountry" content="CL"/>
+    <h3>Santiago Builders Hack</h3>
+  </div>
+  <div itemtype="https://schema.org/Event">
+    <meta itemprop="url" content="https://old-online.example.org"/>
+    <meta itemprop="eventAttendanceMode" content="https://schema.org/OnlineEventAttendanceMode"/>
+    <meta itemprop="startDate" content="2026-11-01T12:00:00Z"/>
+    <meta itemprop="endDate" content="2026-11-03T20:00:00Z"/>
+    <h3>Past Online Hack</h3>
+  </div>
+</main>`;
+
 export async function fixturePage(url: string) {
   if (url.includes("erebango.rs.gov.br") && !url.includes("?")) return { url: urls.erebango, text: municipalHTML };
   if (url === urls.sus) return { url, text: susHTML };

@@ -8,7 +8,8 @@ export const urls = {
   diasci: "https://diasci.com/produtos",
   twilio: "https://twilio.devpost.com/rules",
   twilioAnnouncement: "https://www.twilio.com/en-us/blog/developers/tutorials/building-blocks/getting-started-voice-ai",
-  devpostApi: "https://devpost.com/api/hackathons?status[]=open&status[]=upcoming&themes[]=Machine%20Learning/AI&per_page=8",
+  devpostApi: "https://devpost.com/api/hackathons?status[]=open&status[]=upcoming&themes[]=Machine%20Learning/AI&per_page=10",
+  mlhEvents: "https://mlh.io/seasons/2027/events",
   getOnBoard: "https://www.getonbrd.com/api/v0/categories/machine-learning-ai/jobs?per_page=18&lang=es&expand[]=company",
   latamList: "https://latamlist.com/feed/",
   startupsBr: "https://startups.com.br/feed/",
@@ -301,7 +302,7 @@ export function parseAccorPosting(payload: string, at: string): Observation[] {
 export function parseDevpostHackathons(payload: string, at: string): Observation[] {
   const json = record(JSON.parse(payload));
   if (!Array.isArray(json.hackathons)) throw new Error("La respuesta de Devpost no contiene hackatones.");
-  return json.hackathons.slice(0, 8).flatMap((raw: unknown) => {
+  return json.hackathons.slice(0, 10).flatMap((raw: unknown) => {
     const item = record(raw);
     if (item.invite_only === true) return [];
     const openState = string(item.open_state);
@@ -396,4 +397,50 @@ export function parseStartupFeed(payload: string, feedUrl: string, at: string): 
       evidence: [{ url: link, title, role: "context", checkedAt: at }],
     })];
   });
+}
+
+export function parseMlhEvents(html: string, baseUrl: string, at: string): Observation[] {
+  const tree = parseHtml(html);
+  const nowMs = Date.parse(at);
+  const cards = elements(tree, "div").filter(el => /schema\.org\/Event$/i.test(el.attribs.itemtype ?? ""));
+  const out: Observation[] = [];
+  for (const card of cards) {
+    if (out.length >= 8) break;
+    const metas = elements(card, "meta");
+    const prop = (name: string) => {
+      const node = metas.find(m => (m.attribs.itemprop ?? "").toLowerCase() === name.toLowerCase());
+      return node?.attribs.content ? collapse(node.attribs.content) : null;
+    };
+    const eventUrl = absolute(prop("url"), baseUrl);
+    if (!eventUrl) continue;
+    const mode = prop("eventAttendanceMode") ?? "";
+    const isOnline = /OnlineEventAttendanceMode/i.test(mode);
+    const isHybrid = /MixedEventAttendanceMode/i.test(mode);
+    const country = (prop("addressCountry") ?? "").toUpperCase();
+    const inTargetRegion = country === "CL" || country === "BR";
+    if (!isOnline && !isHybrid && !inTargetRegion) continue;
+    const endDate = timestamp(prop("endDate"));
+    if (endDate && Number.isFinite(nowMs) && Date.parse(endDate) <= nowMs) continue;
+    const startDate = timestamp(prop("startDate"));
+    const titleNode = elements(card, "h3")[0] ?? elements(card, "h4")[0] ?? elements(card, "a")[0];
+    const title = prop("name") ?? (titleNode ? collapse(plain(titleNode)) : null);
+    if (!title) continue;
+    const locality = [prop("addressLocality"), prop("addressRegion"), country || null].filter(Boolean).join(", ");
+    const location = isOnline ? "En línea" : locality || null;
+    const modality = isOnline ? "Remoto" : isHybrid ? "Híbrido" : "Presencial";
+    out.push(make(eventUrl, at, {
+      category: "hackathon", kind: "event", title,
+      organization: "Major League Hacking (MLH)",
+      location, modality,
+      summary: "Listado oficial en MLH. Falta comprobar requisitos de elegibilidad y cierre de inscripción en el sitio del organizador.",
+      verification: "pending", needsReview: true,
+      closesAt: endDate,
+      deadlineText: startDate && endDate ? startDate.slice(0, 10) + " → " + endDate.slice(0, 10) : null,
+      actionUrl: eventUrl,
+      externalId: "mlh:" + new URL(eventUrl).hostname.replace(/^www\./, "") + urlIdentityOf(eventUrl),
+      followups: [eventUrl],
+      evidence: [{ url: baseUrl, title: "MLH · " + title, role: "context", checkedAt: at }],
+    }));
+  }
+  return out;
 }

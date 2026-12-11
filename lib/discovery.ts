@@ -2,7 +2,7 @@ import { visibleText } from "./html";
 import { publicUrl, urlIdentity, type Observation, type SourceResult, type State } from "./domain";
 import { extractCandidate, metaKey, searchCited } from "./meta";
 import { getPublicPage, NonPublicTargetError } from "./public-fetch";
-import { accorPostingLinks, accorSearch, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parsePublicPage, parseStartupFeed, urls } from "./sources";
+import { accorPostingLinks, accorSearch, parseAccorPosting, contextualEvidence, linksOnPage, parseDevpostHackathons, parseGetOnBoard, parseMlhEvents, parsePublicPage, parseStartupFeed, urls } from "./sources";
 
 type FetchPage = typeof getPublicPage;
 export type Source = { id: string; label: string; minutes: number; scope: "fast" | "standard" | "broad"; available?: () => boolean; collect: (at: string, fetchPage: FetchPage, state: State) => Promise<Observation[]> };
@@ -116,7 +116,7 @@ export const sources: Source[] = [
       const primary = readVerified(urls.twilio, at, fetchPage).catch(() => readVerified(urls.twilioAnnouncement, at, fetchPage));
       const others = listings
         .filter(item => new URL(item.canonicalUrl).hostname !== "twilio.devpost.com")
-        .slice(0, 4)
+        .slice(0, 8)
         .map(async item => {
           const rulesUrl = item.followups[0];
           if (!rulesUrl) return [item];
@@ -133,7 +133,8 @@ export const sources: Source[] = [
             return [item];
           }
         });
-      return collected([primary, ...others]);
+      const mlh = fetchPage(urls.mlhEvents).then(page => parseMlhEvents(page.text, page.url, at));
+      return collected([primary, ...others, mlh]);
     },
   },
   {
@@ -160,6 +161,7 @@ export const sources: Source[] = [
   webSource("signals-web", "Premios, rondas y cohortes · búsqueda web", 720, "broad", [
     "Resultados y ganadores de hackatones IA y salud digital, rondas semilla y presemilla, ganadores de edital Finep, cohortes Start-Up Chile. Chile, Brasil y Latinoamérica. Buscar sitios de equipos y anuncios originales.",
     "Hackatones próximos en Chile, Brasil y remoto, con enlace a bases e inscripción. Busca nuevas ediciones desde noticias de ganadores y páginas de organizadores.",
+    "Open or upcoming global online AI, cloud, and developer hackathons 2026 2027 (AWS Builder Center, Amplify, Google, Devpost, Lablab.ai) with official rules and registration links.",
   ]),
 ];
 
@@ -171,7 +173,7 @@ function webSource(id: string, label: string, minutes: number, scope: Source["sc
       const follow = trail.length ? ["Para estos equipos o eventos, encuentra páginas oficiales de carreras, nuevos avisos o la próxima inscripción: " +
         trail.map(o => o.organization + " " + o.title).join("; ") + "."] : [];
       const lists = await Promise.allSettled([...queries, ...follow].map(searchCited));
-      const found = [...new Set(lists.flatMap(item => item.status === "fulfilled" ? item.value : []))].slice(0, 6);
+      const found = [...new Set(lists.flatMap(item => item.status === "fulfilled" ? item.value : []))].slice(0, 8);
       if (lists.every(item => item.status === "rejected")) throw new Error("Falló la consulta web de Meta.");
       if (!found.length) return [];
       return collected(found.map(async url => {

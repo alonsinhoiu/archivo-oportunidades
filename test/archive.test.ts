@@ -4,10 +4,10 @@ import { importLink, changePublication, createInvite, revokeInvite, runDiscovery
 import { eligibilityOf, publicUrl, statusOf, urlIdentity } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
-import { parseDevpostHackathons, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
+import { parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
 import { LocalStore } from "../lib/storage";
 import { sources, runSources, type Source } from "../lib/discovery";
-import { at, checkedAt, codegeistRulesHTML, devpostApiJSON, fixturePage, job, linkedJob, municipalHTML, publicJob, startupFeedXML, susHTML, twilioHTML } from "./fixtures";
+import { at, checkedAt, codegeistRulesHTML, devpostApiJSON, fixturePage, job, linkedJob, mlhEventsHTML, municipalHTML, publicJob, startupFeedXML, susHTML, twilioHTML } from "./fixtures";
 
 delete process.env.META_MODEL_API_KEY;
 delete process.env.MODEL_API_KEY;
@@ -383,6 +383,18 @@ test("Meta Model API filtra citas públicas, descarta correos inventados y exige
     globalThis.fetch = originalFetch;
     delete process.env.META_MODEL_API_KEY;
   }
+});
+
+test("MLH filtra eventos presenciales fuera de Chile/Brasil y mantiene pendientes los online vigentes", () => {
+  const events = parseMlhEvents(mlhEventsHTML, urls.mlhEvents, checkedAt);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].title, "Global AI Online Hack");
+  assert.equal(events[0].modality, "Remoto");
+  assert.equal(events[0].verification, "pending");
+  assert.equal(events[0].evidence[0].role, "context");
+  assert.equal(events[1].title, "Santiago Builders Hack");
+  assert.equal(events[1].location, "Santiago, CL");
+  assert.equal(events[1].modality, "Presencial");
 });
 
 test("worker Lambda falla explícitamente si faltan AMPLIFY_BACKEND_URL o ARCHIVE_SCHEDULER_OWNER_ID", async () => {
