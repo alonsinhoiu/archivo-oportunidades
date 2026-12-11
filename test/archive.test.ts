@@ -909,3 +909,20 @@ test("summarizeEntry genera resumen estructurado con Meta, lo guarda en caché y
     else delete process.env.META_MODEL_API_KEY;
   }
 });
+
+test("psychologyAreaOf clasifica áreas de psicología y distingue PIE escolar de PIE de protección", async () => {
+  const { psychologyAreaOf } = await import("../lib/domain");
+  const sample = (title: string, summary: string | null = null, category: "psychology" | "ai" = "psychology") =>
+    psychologyAreaOf({ category, title, summary, organization: null, requirements: [] });
+
+  assert.equal(sample("Psicólogo/a clínico/a adultos atención online"), "clinica");
+  assert.equal(sample("PSICÓLOGO/A PROYECTO PRM OSORNO"), "comunitaria");
+  assert.equal(sample("ACOMPAÑANTE TERAPEUTICO AFT-PF LA UNION"), "comunitaria");
+  assert.equal(sample("PSICÓLOGO/A 40 HORAS PIE SAYANY (Servicio de protección)"), "comunitaria");
+  assert.equal(sample("PSICOLOGO 40 HRS EQUIPO PIE LICEO CATÓLICO"), "educacional");
+  assert.equal(sample("Analista Senior Reclutamiento y Selección"), "organizacional");
+  assert.equal(sample("Perito Psicólogo Forense"), "forense");
+  assert.equal(sample("Psicólogo deportivo club alto rendimiento"), "deportiva");
+  assert.equal(sample("PSICÓLOGA/O", null), null);
+  assert.equal(sample("AI Engineer", "Clínica médica", "ai"), null);
+});

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { canShare, categoryLabels, decisions, decisionLabels, eligibilityOf, formatDate, statusLabels, statusOf, type Decision, type Entry, type EntryBrief, type Profile } from "../lib/domain";
+import { canShare, categoryLabels, decisions, decisionLabels, eligibilityOf, formatDate, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Decision, type Entry, type EntryBrief, type Profile } from "../lib/domain";
 
 export type Act = (params: Record<string, unknown>, options?: { closeModal?: boolean }) => Promise<Record<string, unknown> | null>;
 
@@ -35,6 +35,7 @@ export function EntryDetail({ entry, profile, now, busy, act, close, onBrief }: 
   }, [entry.id, entry.aiBrief, onBrief]);
   const status = statusOf(entry, now);
   const eligibility = eligibilityOf(entry, profile.residence);
+  const psychArea = psychologyAreaOf(entry);
   const website = entry.actionUrl ?? entry.canonicalUrl;
   const mail = entry.contact ? "mailto:" + entry.contact + "?subject=" + encodeURIComponent(
     (language === "pt" ? "Interesse na vaga de " : "Interés en la vacante de ") + entry.title,
@@ -52,7 +53,7 @@ export function EntryDetail({ entry, profile, now, busy, act, close, onBrief }: 
     <h2>{entry.title}</h2>
     <p className="detail-company">{entry.organization}</p>
     <p className="muted">{[entry.location, entry.modality, entry.language].filter(Boolean).join(" · ") || "Ubicación e idioma por confirmar"}</p>
-    <div className="pills"><span className={"tag " + status}>{statusLabels[status]}</span><span className="tag">{categoryLabels[entry.category]}</span></div>
+    <div className="pills"><span className={"tag " + status}>{statusLabels[status]}</span><span className="tag">{categoryLabels[entry.category]}</span>{psychArea && <span className="tag area">{psychologyAreaLabels[psychArea]}</span>}</div>
     {entry.needsReview && <p className="notice warning">Hay datos pendientes de verificar. El enlace queda guardado.</p>}
     {entry.eligibilityNotes && <p className={"notice " + (eligibility === "incompatible" ? "warning" : "")}>{entry.eligibilityNotes}</p>}
     {brief ? <div className="ai-brief">

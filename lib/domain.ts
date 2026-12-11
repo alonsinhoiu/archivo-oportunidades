@@ -218,3 +218,40 @@ export function cityOf(location: string | null): string | null {
   }
   return first;
 }
+
+export const psychologyAreas = [
+  "clinica",
+  "comunitaria",
+  "organizacional",
+  "educacional",
+  "forense",
+  "deportiva",
+] as const;
+export type PsychologyArea = (typeof psychologyAreas)[number];
+
+export const psychologyAreaLabels: Record<PsychologyArea, string> = {
+  clinica: "Clínica",
+  comunitaria: "Comunitaria / Social",
+  organizacional: "Organizacional",
+  educacional: "Educacional",
+  forense: "Jurídica / Forense",
+  deportiva: "Deportiva",
+};
+
+export function psychologyAreaOf(
+  entry: Pick<Observation, "category" | "title" | "summary" | "organization" | "requirements">,
+): PsychologyArea | null {
+  if (entry.category !== "psychology") return null;
+  const text = [entry.title, entry.organization ?? "", entry.summary ?? "", ...(entry.requirements ?? [])]
+    .join(" ")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (/\bdeportiv|\bdel deporte\b|alto rendimiento|club deportivo/.test(text)) return "deportiva";
+  if (/\bforense|\bjuridic|peritaje|\bperito\b|gendarmeria|penitenciari/.test(text)) return "forense";
+  if (/\beducacional|convivencia escolar|\bcolegio\b|\bliceo\b|\bescuela\b|jardin infantil|establecimiento educacional|psicopedagog/.test(text)) return "educacional";
+  if (/\borganizacional|psicolaboral|\blaboral\b|reclutamiento|seleccion de personal|recursos humanos|\brrhh\b|gestion de personas|excelencia de personas|desarrollo de talento|clima laboral|headhunt|\brelator/.test(text)) return "organizacional";
+  if (/\bcomunitari|\bprm\b|\bppf\b|\baft[- /]?pf\b|\bfae\b|\bpri\b|\bpee\b|\bpie\b|serpaj|vulneracion|servicio de proteccion|dupla psicosocial|\bpsicosocial\b|\bresidencia\b|\bsenda\b|territorial|acompanante terapeutico/.test(text)) return "comunitaria";
+  if (/\bclinic|psicoterap|neuropsicolog|salud mental|infanto[- ]?juvenil|\binfantil\b|\badultos?\b|estimulacion|\bcesfam\b|\bcosam\b|esf\/ubs|\bhospital\b|atencion online|rehabilitacion|discapacidad|adiccion/.test(text)) return "clinica";
+  return null;
+}

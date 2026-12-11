@@ -73,8 +73,10 @@ td small,.ledger small{display:block;margin-top:3px;font-size:12px}
 .tag{display:inline-flex;min-height:25px;align-items:center;padding:3px 8px;background:#eceef1;color:var(--muted);border-radius:4px;font-size:12px;font-weight:600;line-height:1.25}
 .tag.open{background:var(--sage);color:var(--sage-ink)}
 .tag.pending,.tag.announced{background:var(--ochre);color:var(--ochre-ink)}
-.tag.signal{background:var(--light);color:var(--blue)}
-.salary-tag{display:inline-block;margin-top:5px;padding:2px 7px;border-radius:4px;background:var(--sage);color:var(--sage-ink);font-size:12px;font-weight:600}
+.tag.signal,.tag.area{background:var(--light);color:var(--blue)}
+.row-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.area-tag{display:inline-block;padding:2px 7px;border-radius:4px;background:var(--light);color:var(--blue);font-size:12px;font-weight:600}
+.salary-tag{display:inline-block;padding:2px 7px;border-radius:4px;background:var(--sage);color:var(--sage-ink);font-size:12px;font-weight:600}
 .excluded{color:#7a412d}
 .detail{position:sticky;top:72px;align-self:start;height:calc(100svh - 72px);overflow-y:auto;overscroll-behavior:contain;padding:19px 24px 37px;background:white;border-left:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
 .detail-top{display:flex;justify-content:flex-end;margin-bottom:13px}
