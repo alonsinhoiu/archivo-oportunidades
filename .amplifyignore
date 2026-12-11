@@ -1,0 +1,12 @@
+.data/
+.env*
+!.env.example
+.next/
+.amplify/
+node_modules/
+coverage/
+playwright-report/
+test-results/
+vendor/
+*.tsbuildinfo
+.DS_Store
