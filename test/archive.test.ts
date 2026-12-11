@@ -806,3 +806,106 @@ test("ChileTrabajos extrae Sueldo bruto en CLP->USD aunque aparezca después de 
   assert.equal(obs.length, 1);
   assert.equal(obs[0].salary, "$1.174.163 CLP (~US$1,147/mes)");
 });
+
+test("parsePublicPage recorta descripciones largas sin cortar palabras a la mitad", async () => {
+  const { parsePublicPage } = await import("../lib/sources");
+  const longText = `${"Evaluación e intervención psicosocial especializada en protección infantil y coordinación con tribunales. ".repeat(15)}Experiencia comprobable requerida.`;
+  const html = `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: "Psicólogo/a PRM",
+    hiringOrganization: { "@type": "Organization", name: "SERPAJ" },
+    jobLocation: { "@type": "Place", address: { "@type": "PostalAddress", addressLocality: "Osorno", addressCountry: "CL" } },
+    datePosted: "2026-12-10",
+    description: longText,
+  })}</script></head></html>`;
+  const obs = parsePublicPage("https://www.chiletrabajos.cl/trabajo/psicologo-a-prm-osorno-999999", html, checkedAt);
+  assert.ok(obs[0].summary && obs[0].summary.length <= 1201 && obs[0].summary.endsWith("…"));
+  assert.ok(!obs[0].summary.endsWith("Exper…") && !obs[0].summary.endsWith("prote…"));
+});
+
+test("summarizeEntry genera resumen estructurado con Meta, lo guarda en caché y respeta ausencia de clave", async () => {
+  const { LocalStore } = await import("../lib/storage");
+  const { runDiscovery, summarizeEntry } = await import("../lib/engine");
+  const store = new LocalStore(":memory:");
+  await runDiscovery(store, owner, {
+    now: new Date(checkedAt),
+    configured: sources.filter(s => s.id === "chiletrabajos"),
+    collect: async () => [{
+      report: { id: "chiletrabajos", at: checkedAt, status: "ok", found: 1 },
+      findings: [{
+        canonicalUrl: "https://www.chiletrabajos.cl/trabajo/psicologo-a-prm-osorno-1436",
+        kind: "job",
+        category: "psychology",
+        title: "Psicólogo/a PRM Rosario Hueicha",
+        organization: "SERPAJ Osorno",
+        location: "Osorno, Chile",
+        modality: "Presencial",
+        language: "Español",
+        summary: "Cargo: Psicólogo/a 40 horas.",
+        requirements: [],
+        eligibilityNotes: null,
+        excludedResidences: [],
+        requiredResidences: [],
+        verification: "confirmed",
+        publishedAt: checkedAt,
+        closesAt: null,
+        deadlineText: null,
+        actionUrl: "https://www.chiletrabajos.cl/trabajo/psicologo-a-prm-osorno-1436",
+        externalId: "chiletrabajos:1436",
+        salary: "$1.426.348 CLP (~US$1,393/mes)",
+        contact: null,
+        contactName: null,
+        evidence: [{ url: "https://www.chiletrabajos.cl/trabajo/psicologo-a-prm-osorno-1436", title: "ChileTrabajos", role: "official", checkedAt }],
+        followups: [],
+      }],
+    }],
+  });
+  const { entries } = await store.get(owner);
+  const id = entries[0].id;
+  const prevKey = process.env.META_MODEL_API_KEY;
+  delete process.env.META_MODEL_API_KEY;
+  const noKeyRes = await summarizeEntry(store, owner, id);
+  assert.equal(noKeyRes.aiBrief, null);
+  assert.equal(noKeyRes.cached, false);
+
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  process.env.META_MODEL_API_KEY = "test-meta-key";
+  try {
+    globalThis.fetch = async () => {
+      calls += 1;
+      return Response.json({
+        output: [{
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: JSON.stringify({
+              overview: "Atención psicológica especializada para infancia y juventud en proyecto PRM de Osorno.",
+              responsibilities: ["Evaluación clínica y elaboración de informes para tribunales", "Intervención reparatoria familiar"],
+              conditions: ["Jornada completa de 40 horas semanales", "Sueldo bruto $1.426.348 CLP"],
+              requirements: ["Título profesional de Psicólogo/a reconocido por el Estado", "Deseable postítulo en maltrato grave y abuso sexual infantil"],
+              application: "Postular directamente en el enlace del aviso con CV y certificado de título.",
+            }),
+          }],
+        }],
+      });
+    };
+    const first = await summarizeEntry(store, owner, id, {
+      now: new Date(checkedAt),
+      fetchPage: async url => ({ url, text: "<html><body><main>Texto completo: 40 horas semanales, título excluyente.</main></body></html>" }),
+    });
+    assert.equal(first.cached, false);
+    assert.ok(first.aiBrief && first.aiBrief.conditions.includes("Jornada completa de 40 horas semanales"));
+    assert.equal(calls, 1);
+
+    const second = await summarizeEntry(store, owner, id);
+    assert.equal(second.cached, true);
+    assert.equal(second.aiBrief?.overview, first.aiBrief?.overview);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevKey !== undefined) process.env.META_MODEL_API_KEY = prevKey;
+    else delete process.env.META_MODEL_API_KEY;
+  }
+});

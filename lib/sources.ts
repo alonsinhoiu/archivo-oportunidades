@@ -89,7 +89,12 @@ function classified(text: string): Category {
 }
 
 function plainMarkup(value: string | null) {
-  return value ? visibleText(value).slice(0, 750) : null;
+  if (!value) return null;
+  const text = visibleText(value);
+  if (text.length <= 1200) return text;
+  const slice = text.slice(0, 1200);
+  const cut = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("; "), slice.lastIndexOf(" "));
+  return (cut > 700 ? slice.slice(0, cut) : slice).trimEnd() + "…";
 }
 
 function generic(tree: ReturnType<typeof parseHtml>, url: string, at: string): Observation[] {

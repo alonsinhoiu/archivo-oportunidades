@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { canShare, categoryLabels, decisionLabels, publicUrl, urlIdentity, type Decision, type Entry, type Profile, type Run } from "./domain";
 import { inspectUrl, runSources, sources, type Source } from "./discovery";
-import { draftWithMeta } from "./meta";
+import { visibleText } from "./html";
+import { draftWithMeta, metaKey, summarizeEntryWithMeta } from "./meta";
+import { getPublicPage } from "./public-fetch";
 import { activity, blankObservation, reconcile } from "./reconcile";
 import { guestHash, type ArchiveStore } from "./storage";
 
@@ -148,4 +150,30 @@ export async function makeDraft(store: ArchiveStore, owner: string, id: string, 
   const content = await draftWithMeta(state.profile, entry, language).catch(() => null);
   await updateEntry(store, owner, id, { draft: content ?? fallback });
   return { draft: content ?? fallback, provider: content ? "Meta" : "Plantilla editable", category: categoryLabels[entry.category] };
+}
+
+export async function summarizeEntry(
+  store: ArchiveStore,
+  owner: string,
+  id: string,
+  options: { now?: Date; fetchPage?: typeof getPublicPage } = {},
+) {
+  const state = await store.get(owner);
+  const entry = requireEntry(state.entries, id);
+  if (entry.aiBrief) return { aiBrief: entry.aiBrief, cached: true };
+  if (!metaKey()) return { aiBrief: null, cached: false };
+  const targetUrl = entry.actionUrl ?? entry.canonicalUrl;
+  let pageText: string | null = null;
+  try {
+    const page = await (options.fetchPage ?? getPublicPage)(targetUrl);
+    pageText = visibleText(page.text);
+  } catch { /* Fall back cleanly to saved metadata and excerpt. */ }
+  const at = (options.now ?? new Date()).toISOString();
+  const brief = await summarizeEntryWithMeta(entry, pageText, at).catch(() => null);
+  if (!brief) return { aiBrief: null, cached: false };
+  await store.update(owner, current => {
+    const item = current.entries.find(candidate => candidate.id === id);
+    if (item && !item.aiBrief) item.aiBrief = brief;
+  });
+  return { aiBrief: brief, cached: false };
 }

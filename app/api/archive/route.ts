@@ -2,7 +2,7 @@ import { z } from "zod";
 import { currentOwner, sameOrigin } from "../../../lib/auth";
 import { decisions } from "../../../lib/domain";
 import { sources } from "../../../lib/discovery";
-import { changePublication, createInvite, importLink, makeDraft, revokeInvite, runDiscovery, updateEntry, updateProfile } from "../../../lib/engine";
+import { changePublication, createInvite, importLink, makeDraft, revokeInvite, runDiscovery, summarizeEntry, updateEntry, updateProfile } from "../../../lib/engine";
 import { inboundSettings } from "../../../lib/inbound";
 import { getStore } from "../../../lib/storage";
 
@@ -16,6 +16,7 @@ const schema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update"), id: uuid, decision: z.enum(decisions).optional(), note: z.string().max(3000).optional(), draft: z.string().max(3000).optional() }),
   z.object({ type: z.literal("publish"), id: uuid, publish: z.boolean() }),
   z.object({ type: z.literal("draft"), id: uuid, language: z.enum(["es", "pt"]) }),
+  z.object({ type: z.literal("summarize"), id: uuid }),
   z.object({ type: z.literal("invite") }),
   z.object({ type: z.literal("revoke"), id: uuid }),
   z.object({ type: z.literal("profile"), name: z.string().trim().min(1).max(100), residence: z.enum(["", "CL", "BR", "OTHER"]), languages: z.array(z.string().trim().min(1).max(40)).max(8), fields: z.string().max(4000) }),
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
       case "update": await updateEntry(store, owner, input.id, input); return respond({ message: "Cambios guardados." });
       case "publish": await changePublication(store, owner, input.id, input.publish); return respond({ message: input.publish ? "Vacante liberada para tus colegas." : "Vacante retirada." });
       case "draft": return respond(await makeDraft(store, owner, input.id, input.language));
+      case "summarize": return respond(await summarizeEntry(store, owner, input.id));
       case "invite": return respond(await createInvite(store, owner));
       case "revoke": await revokeInvite(store, owner, input.id); return respond({ message: "Acceso revocado." });
       case "profile": await updateProfile(store, owner, { name: input.name, residence: input.residence, languages: input.languages, fields: input.fields }); return respond({ message: "Perfil guardado." });

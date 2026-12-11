@@ -1,16 +1,38 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { canShare, categoryLabels, decisions, decisionLabels, eligibilityOf, formatDate, statusLabels, statusOf, type Decision, type Entry, type Profile } from "../lib/domain";
+import { useEffect, useState, type FormEvent } from "react";
+import { canShare, categoryLabels, decisions, decisionLabels, eligibilityOf, formatDate, statusLabels, statusOf, type Decision, type Entry, type EntryBrief, type Profile } from "../lib/domain";
 
 export type Act = (params: Record<string, unknown>, options?: { closeModal?: boolean }) => Promise<Record<string, unknown> | null>;
 
-export function EntryDetail({ entry, profile, now, busy, act, close }: { entry: Entry; profile: Profile; now: Date; busy: boolean; act: Act; close: () => void }) {
+export function EntryDetail({ entry, profile, now, busy, act, close, onBrief }: { entry: Entry; profile: Profile; now: Date; busy: boolean; act: Act; close: () => void; onBrief?: (id: string, brief: EntryBrief) => void }) {
   const [language, setLanguage] = useState<"es" | "pt">(entry.language === "Portugués" || /Brasil/.test(entry.location ?? "") ? "pt" : "es");
   const [draft, setDraft] = useState(entry.draft);
   const [decision, setDecision] = useState<Decision>(entry.decision);
   const [note, setNote] = useState(entry.note);
   const [confirm, setConfirm] = useState(false);
+  const [brief, setBrief] = useState<EntryBrief | null>(entry.aiBrief ?? null);
+  const [summarizing, setSummarizing] = useState(!entry.aiBrief);
+  useEffect(() => {
+    if (entry.aiBrief) return;
+    const controller = new AbortController();
+    let active = true;
+    fetch("/api/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "summarize", id: entry.id }),
+      signal: controller.signal,
+    })
+      .then(async res => (res.ok ? await res.json() as { aiBrief?: EntryBrief | null } : null))
+      .then(data => {
+        if (!active || !data?.aiBrief) return;
+        setBrief(data.aiBrief);
+        onBrief?.(entry.id, data.aiBrief);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setSummarizing(false); });
+    return () => { active = false; controller.abort(); };
+  }, [entry.id, entry.aiBrief, onBrief]);
   const status = statusOf(entry, now);
   const eligibility = eligibilityOf(entry, profile.residence);
   const website = entry.actionUrl ?? entry.canonicalUrl;
@@ -33,7 +55,18 @@ export function EntryDetail({ entry, profile, now, busy, act, close }: { entry: 
     <div className="pills"><span className={"tag " + status}>{statusLabels[status]}</span><span className="tag">{categoryLabels[entry.category]}</span></div>
     {entry.needsReview && <p className="notice warning">Hay datos pendientes de verificar. El enlace queda guardado.</p>}
     {entry.eligibilityNotes && <p className={"notice " + (eligibility === "incompatible" ? "warning" : "")}>{entry.eligibilityNotes}</p>}
-    {entry.summary && <p>{entry.summary}</p>}
+    {brief ? <div className="ai-brief">
+      <div className="ai-brief-head"><h3>Resumen del aviso</h3><span className="tag signal">IA</span></div>
+      <p>{brief.overview}</p>
+      {!!brief.responsibilities.length && <><h4>Qué harás</h4><ul>{brief.responsibilities.map((item, i) => <li key={i}>{item}</li>)}</ul></>}
+      {!!brief.conditions.length && <><h4>Condiciones clave</h4><ul>{brief.conditions.map((item, i) => <li key={i}>{item}</li>)}</ul></>}
+      {!!brief.requirements.length && <><h4>Requisitos</h4><ul>{brief.requirements.map((item, i) => <li key={i}>{item}</li>)}</ul></>}
+      {brief.application && <><h4>Postulación</h4><p>{brief.application}</p></>}
+      {entry.summary && <details className="raw-summary"><summary>Ver extracto original del aviso</summary><p>{entry.summary}</p></details>}
+    </div> : <>
+      {summarizing && <p className="muted ai-loading">Preparando resumen con IA…</p>}
+      {entry.summary && <p>{entry.summary}</p>}
+    </>}
     <section>
       <h3>Fuente y fechas</h3>
       <dl className="dates">

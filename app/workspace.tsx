@@ -1,10 +1,8 @@
 "use client";
 
-import { cityOf } from "../lib/domain";
-
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { canShare, categories, categoryLabels, decisionLabels, eligibilityOf, formatDate, statusLabels, statusOf, type Category, type Entry, type Profile, type State } from "../lib/domain";
+import { canShare, categories, categoryLabels, cityOf, decisionLabels, eligibilityOf, formatDate, statusLabels, statusOf, type Category, type Entry, type EntryBrief, type Profile, type State } from "../lib/domain";
 import { EntryDetail, type Act } from "./entry-detail";
 
 type Payload = {
@@ -178,6 +176,14 @@ export default function Workspace() {
     } finally { setBusy(false); }
   };
 
+  const closeDetail = useCallback(() => setSelected(""), []);
+  const handleBrief = useCallback((id: string, brief: EntryBrief) => {
+    setPayload(prev => prev ? {
+      ...prev,
+      state: { ...prev.state, entries: prev.state.entries.map(item => item.id === id ? { ...item, aiBrief: brief } : item) },
+    } : prev);
+  }, []);
+
   function clearFilters() {
     setQuery("");
     setCountry("");
@@ -336,7 +342,7 @@ export default function Workspace() {
           </>}
           {state && view === "profile" && <ProfileForm profile={state.profile} busy={busy} act={act} />}
         </div>
-        {chosen && state && <EntryDetail key={chosen.id} entry={chosen} profile={state.profile} now={new Date(now)} busy={busy} act={act} close={() => setSelected("")} />}
+        {chosen && state && <EntryDetail key={chosen.id} entry={chosen} profile={state.profile} now={new Date(now)} busy={busy} act={act} close={closeDetail} onBrief={handleBrief} />}
       </main>
     </div>
     {importing && <ImportDialog onClose={() => setImporting(false)} act={act} busy={busy} error={error} />}

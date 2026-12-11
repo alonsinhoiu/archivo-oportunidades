@@ -83,6 +83,15 @@ td small,.ledger small{display:block;margin-top:3px;font-size:12px}
 .pills{margin:14px 0}
 .detail section{border-top:1px solid var(--line);margin-top:18px;padding-top:15px}
 .detail h3{margin-bottom:9px}
+.ai-brief{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-top:14px;display:grid;gap:8px}
+.ai-brief-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ai-brief h3{margin:0}
+.ai-brief h4{margin:4px 0 0;font-size:13px;font-weight:650;color:var(--muted)}
+.ai-brief ul{margin:0;padding-inline-start:18px;display:grid;gap:4px;font-size:14px}
+.ai-loading{font-size:13px;margin-bottom:8px}
+.raw-summary{margin-top:4px;font-size:13px;color:var(--muted)}
+.raw-summary summary{cursor:pointer;font-weight:550}
+.raw-summary p{margin-top:8px;line-height:1.45}
 .dates{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;font-size:13px}
 .dates dt{color:var(--muted)}
 .dates dd{margin:0}

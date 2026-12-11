@@ -48,6 +48,15 @@ export type Observation = {
   followups: string[];
   needsReview?: boolean;
 };
+export type EntryBrief = {
+  overview: string;
+  responsibilities: string[];
+  conditions: string[];
+  requirements: string[];
+  application: string | null;
+  generatedAt: string;
+  model: string;
+};
 export type Entry = Observation & {
   id: string;
   detectedAt: string;
@@ -56,6 +65,7 @@ export type Entry = Observation & {
   note: string;
   draft: string;
   sharedAt: string | null;
+  aiBrief?: EntryBrief | null;
 };
 export type Activity = { id: string; entryId: string; title: string; label: string; at: string };
 export type SourceState = { lastAt: string | null; nextAt: string | null; status: "ready" | "ok" | "error"; message?: string; failures: number };
