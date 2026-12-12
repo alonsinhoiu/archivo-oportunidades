@@ -67,12 +67,38 @@ export type Entry = Observation & {
   sharedAt: string | null;
   aiBrief?: EntryBrief | null;
 };
-export type Activity = { id: string; entryId: string; title: string; label: string; at: string };
+export type Activity = { id: string; entryId: string; title: string; label: string; detail?: string | null; at: string };
 export type SourceState = { lastAt: string | null; nextAt: string | null; status: "ready" | "ok" | "error"; message?: string; failures: number };
-export type SourceResult = { id: string; status: "ok" | "error"; found: number; message?: string };
+export type SourceResult = { id: string; status: "ok" | "error"; found: number; message?: string; added?: number; updated?: number };
 export type Run = { id: string; startedAt: string; endedAt: string; sources: SourceResult[]; added: number; updated: number };
-export type Invite = { id: string; hash: string; createdAt: string; expiresAt: string };
+export type Invite = { id: string; hash: string; email: string; createdAt: string; expiresAt: string };
+
+export function normalizeInviteEmail(input: string) {
+  const email = input.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 320) {
+    throw new Error("Escribe un correo válido para asociar la invitación.");
+  }
+  return email;
+}
 export type Profile = { name: string; residence: string; languages: string[]; fields: string };
+export type Cadence = { fast?: number; standard?: number };
+export const CADENCE_MIN = 5;
+export const CADENCE_MAX = 1440;
+export function normalizeCadence(input: { fast?: number; standard?: number }): Cadence {
+  const clean: Cadence = {};
+  for (const key of ["fast", "standard"] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (!Number.isInteger(value) || value < CADENCE_MIN || value > CADENCE_MAX) {
+      throw new Error(`La frecuencia debe ser un número entero entre ${CADENCE_MIN} y ${CADENCE_MAX} minutos.`);
+    }
+    clean[key] = value;
+  }
+  if (clean.fast === undefined && clean.standard === undefined) {
+    throw new Error("Indica al menos una frecuencia en minutos.");
+  }
+  return clean;
+}
 export type State = {
   entries: Entry[];
   history: Activity[];
@@ -80,6 +106,7 @@ export type State = {
   runs: Run[];
   invites: Invite[];
   profile: Profile;
+  cadence?: Cadence;
   running: { id: string; expiresAt: string } | null;
   alertReceipts?: string[];
 };
@@ -117,6 +144,22 @@ export function urlIdentity(input: string) {
   return url.hostname.replace(/^www\./, "") + url.pathname + url.search;
 }
 export const STALE_EVIDENCE_MS = 86_400_000;
+
+export type HistoryFilter = "all" | "applied" | "dismissed" | "shared" | "revoked" | "closed";
+export const historyFilterLabels: Record<HistoryFilter, string> = {
+  all: "Toda la actividad", applied: "Postuladas", dismissed: "Descartadas",
+  shared: "Liberadas", revoked: "Retiradas", closed: "Cerradas",
+};
+export function historyMatches(label: string, filter: HistoryFilter) {
+  switch (filter) {
+    case "all": return true;
+    case "applied": return label === "Postulada";
+    case "dismissed": return label.startsWith("Descartad");
+    case "shared": return label.startsWith("Liberada");
+    case "revoked": return label.startsWith("Retirad");
+    case "closed": return label === "Cerrada";
+  }
+}
 
 export function statusOf(entry: Observation, now = new Date()) {
   if (entry.kind === "signal") return "signal";
@@ -158,6 +201,130 @@ export function closeLabel(entry: Pick<Observation, "closesAt">, now: number | D
   if (left <= 0) return "Cierra hoy";
   if (left === 1) return "Cierra mañana";
   return `Cierra en ${left} días`;
+}
+
+export type SourceGroup = "empleadores" | "linkedin" | "rondas" | "hackatones";
+export const sourceGroupLabels: Record<SourceGroup, string> = {
+  empleadores: "Páginas de empleadores",
+  linkedin: "Alertas de LinkedIn",
+  rondas: "Rondas de inversión",
+  hackatones: "Calendarios de hackatones",
+};
+const sourceGroupById: Record<string, SourceGroup> = {
+  municipal: "empleadores", chiletrabajos: "empleadores", getonbrd: "empleadores",
+  "vagas-br": "empleadores", hospitality: "empleadores", "jobs-web": "empleadores",
+  pending: "linkedin",
+  "startups-rss": "rondas", "signals-web": "rondas",
+  hackathons: "hackatones", sus: "hackatones",
+};
+export function groupOfSource(id: string): SourceGroup | null {
+  return sourceGroupById[id] ?? null;
+}
+const groupByExternalPrefix: Array<[string, SourceGroup]> = [
+  ["getonbrd:", "empleadores"], ["accor:", "empleadores"], ["chiletrabajos:", "empleadores"],
+  ["vagas:", "empleadores"], ["municipio:", "empleadores"], ["erebango:", "empleadores"],
+  ["devpost:", "hackatones"], ["mlh:", "hackatones"], ["govbr:", "hackatones"],
+  ["rss:", "rondas"],
+];
+export function groupOfEntry(entry: Pick<Observation, "externalId" | "canonicalUrl" | "category">): SourceGroup | null {
+  if (entry.externalId) {
+    for (const [prefix, group] of groupByExternalPrefix) {
+      if (entry.externalId.startsWith(prefix)) return group;
+    }
+  }
+  try {
+    const host = new URL(entry.canonicalUrl).hostname;
+    if (/(^|\.)linkedin\.com$/.test(host)) return "linkedin";
+    if (host.endsWith("devpost.com")) return "hackatones";
+  } catch { /* Sin URL válida no se atribuye grupo. */ }
+  if (entry.category === "startup") return "rondas";
+  if (entry.category === "hackathon") return "hackatones";
+  return null;
+}
+
+export type PlanScope = "fast" | "standard" | "broad";
+export type PlanStepState = { key: string; title: string; detail: string; status: "done" | "running" | "pending" | "retry" };
+export function summarizePlan(runs: Run[], scopeOf: (id: string) => PlanScope | null): PlanStepState[] {
+  const last = runs[0];
+  const phases: Array<{ key: PlanScope; title: string; idle: string }> = [
+    { key: "fast", title: "Consultar fuentes iniciales", idle: "Detección rápida de listados y avisos." },
+    { key: "standard", title: "Seleccionar una pista", idle: "Verificación de fichas y requisitos." },
+    { key: "broad", title: "Ampliar la búsqueda", idle: "Seguimiento de organizadores y próximos eventos." },
+  ];
+  const steps: PlanStepState[] = phases.map(phase => {
+    const ids = (last?.sources ?? []).filter(report => scopeOf(report.id) === phase.key).map(report => report.id);
+    if (!last || !ids.length) return { key: phase.key, title: phase.title, detail: "Sin ejecuciones en esta fase todavía.", status: "pending" as const };
+    const failed = last.sources.filter(report => ids.includes(report.id) && report.status === "error");
+    if (failed.length) return { key: phase.key, title: phase.title, detail: `Con reintento pendiente: ${failed.map(item => item.id).join(", ")}.`, status: "retry" as const };
+    return { key: phase.key, title: phase.title, detail: `${ids.length} ${ids.length === 1 ? "fuente consultada" : "fuentes consultadas"}.`, status: "done" as const };
+  });
+  steps.push(last
+    ? { key: "register", title: "Verificar y registrar", detail: `${last.added} ${last.added === 1 ? "nueva" : "nuevas"} · ${last.updated} ${last.updated === 1 ? "actualizada" : "actualizadas"}.`, status: "done" as const }
+    : { key: "register", title: "Verificar y registrar", detail: "Guarda el enlace y la evidencia en la bandeja.", status: "pending" as const });
+  return steps;
+}
+
+export type GroupMetrics = {
+  group: SourceGroup; corridas: number; errores: number;
+  aportes: number; duplicadosEvitados: number; falsosAbiertos: number;
+  latenciaMs: number | null;
+};
+export type MetricsRun = { at: string; fuentes: string[]; nuevas: number; actualizadas: number };
+export type MetricsSummary = {
+  groups: GroupMetrics[]; cierresProximos: number; cerradasMes: number; corridas: MetricsRun[];
+};
+export function summarizeMetrics(state: Pick<State, "entries" | "runs">, now: Date, days = 7): MetricsSummary {
+  const cutoff = +now - days * 86_400_000;
+  const groups: GroupMetrics[] = (Object.keys(sourceGroupLabels) as SourceGroup[]).map(group => ({
+    group, corridas: 0, errores: 0, aportes: 0, duplicadosEvitados: 0, falsosAbiertos: 0, latenciaMs: null,
+  }));
+  const byGroup = new Map(groups.map(item => [item.group, item]));
+  const latencies: Record<SourceGroup, number[]> = { empleadores: [], linkedin: [], rondas: [], hackatones: [] };
+  for (const run of state.runs) {
+    if (Date.parse(run.startedAt) < cutoff) continue;
+    const seen = new Set<SourceGroup>();
+    for (const report of run.sources) {
+      const group = groupOfSource(report.id);
+      if (!group) continue;
+      seen.add(group);
+      const metric = byGroup.get(group)!;
+      metric.aportes += report.added ?? 0;
+      metric.duplicadosEvitados += report.updated ?? 0;
+      if (report.status === "error") metric.errores += 1;
+    }
+    for (const group of seen) byGroup.get(group)!.corridas += 1;
+  }
+  for (const entry of state.entries) {
+    const group = groupOfEntry(entry);
+    if (!group || Date.parse(entry.detectedAt) < cutoff) continue;
+    if (entry.decision === "dismissed") byGroup.get(group)!.falsosAbiertos += 1;
+    if (entry.publishedAt) {
+      const latency = Date.parse(entry.detectedAt) - Date.parse(entry.publishedAt);
+      if (Number.isFinite(latency) && latency >= 0) latencies[group].push(latency);
+    }
+  }
+  for (const metric of groups) {
+    const sorted = latencies[metric.group].sort((a, b) => a - b);
+    metric.latenciaMs = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+  }
+  const month = now.getUTCFullYear() + "-" + now.getUTCMonth();
+  const asMonth = (value: string | null) => {
+    const parsed = value ? Date.parse(value) : NaN;
+    if (!Number.isFinite(parsed)) return null;
+    const date = new Date(parsed);
+    return date.getUTCFullYear() + "-" + date.getUTCMonth();
+  };
+  return {
+    groups,
+    cierresProximos: state.entries.filter(entry => closingSoon(entry, now)).length,
+    cerradasMes: state.entries.filter(entry => statusOf(entry, now) === "closed" && asMonth(entry.closesAt) === month).length,
+    corridas: state.runs.slice(0, 10).map(run => ({
+      at: run.startedAt,
+      fuentes: [...new Set(run.sources.map(report => groupOfSource(report.id)).filter((group): group is SourceGroup => group !== null).map(group => sourceGroupLabels[group]))],
+      nuevas: run.added,
+      actualizadas: run.updated,
+    })),
+  };
 }
 export const statusLabels = { signal: "Señal en seguimiento", closed: "Cerrada", announced: "Edición anunciada", open: "Abierta", pending: "Por verificar" };
 export function eligibilityOf(entry: Observation, residence: string): Eligibility {

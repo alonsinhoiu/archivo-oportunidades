@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { canShare, categoryLabels, decisionLabels, publicUrl, urlIdentity, type Decision, type Entry, type Profile, type Run } from "./domain";
+import { canShare, categoryLabels, decisionLabels, normalizeCadence, normalizeInviteEmail, publicUrl, urlIdentity, type Cadence, type Decision, type Entry, type Profile, type Run } from "./domain";
 import { inspectUrl, runSources, sources, type Source } from "./discovery";
 import { visibleText } from "./html";
 import { draftWithMeta, metaKey, summarizeEntryWithMeta } from "./meta";
@@ -80,17 +80,26 @@ export async function runDiscovery(
       const previous = state.sources[report.id];
       const source = selection.selected.find(s => s.id === report.id);
       if (!source) continue;
+      const base = (source.scope === "fast" || source.scope === "standard")
+        ? state.cadence?.[source.scope] ?? source.minutes
+        : source.minutes;
       const failures = report.status === "error" ? (previous?.failures ?? 0) + 1 : 0;
-      const interval = failures ? Math.min(1440, Math.max(source.minutes, 15 * 2 ** Math.min(failures, 6))) : source.minutes;
+      const interval = failures ? Math.min(1440, Math.max(base, 15 * 2 ** Math.min(failures, 6))) : base;
       state.sources[report.id] = {
         status: report.status, lastAt: report.status === "ok" ? endedAt : previous?.lastAt ?? null,
         nextAt: new Date(Date.parse(endedAt) + interval * 60_000).toISOString(), message: report.message, failures,
       };
+      let sourceAdded = 0;
+      let sourceUpdated = 0;
       for (const observation of findings) {
         const result = reconcile(state, observation, endedAt);
         added += Number(result.added);
         updated += Number(result.updated);
+        sourceAdded += Number(result.added);
+        sourceUpdated += Number(result.updated);
       }
+      report.added = sourceAdded;
+      report.updated = sourceUpdated;
     }
     const run = { id, startedAt: at, endedAt, sources: results.map(r => r.report), added, updated };
     state.runs = [run, ...state.runs].slice(0, 80);
@@ -124,7 +133,7 @@ export function changePublication(store: ArchiveStore, owner: string, id: string
     }
     if (Boolean(entry.sharedAt) !== publish) {
       entry.sharedAt = publish ? now.toISOString() : null;
-      activity(state, entry, publish ? "Liberada para colegas" : "Retirada de la lista", now.toISOString());
+      activity(state, entry, publish ? "Liberada para colegas" : "Retirada de la lista", now.toISOString(), publish ? "Acceso de lectura durante 30 días." : null);
     }
     return entry;
   });
@@ -132,14 +141,15 @@ export function changePublication(store: ArchiveStore, owner: string, id: string
 
 export const MAX_ACTIVE_INVITES = 10;
 
-export function createInvite(store: ArchiveStore, owner: string, now = new Date()) {
+export async function createInvite(store: ArchiveStore, owner: string, email: string, now = new Date()) {
+  const clean = normalizeInviteEmail(email);
   const token = randomBytes(32).toString("base64url");
   return store.update(owner, state => {
     const active = state.invites.filter(i => Date.parse(i.expiresAt) > +now);
     if (active.length >= MAX_ACTIVE_INVITES) {
       throw new Error("Solo se pueden mantener 10 invitaciones activas. Revoca una antes de crear otra.");
     }
-    const invite = { id: randomUUID(), hash: guestHash(token), createdAt: now.toISOString(), expiresAt: new Date(+now + 30 * 86_400_000).toISOString() };
+    const invite = { id: randomUUID(), hash: guestHash(token), email: clean, createdAt: now.toISOString(), expiresAt: new Date(+now + 30 * 86_400_000).toISOString() };
     state.invites = [...active, invite];
     return { token, id: invite.id, expiresAt: invite.expiresAt };
   });
@@ -151,6 +161,18 @@ export function revokeInvite(store: ArchiveStore, owner: string, id: string) {
 
 export function updateProfile(store: ArchiveStore, owner: string, profile: Profile) {
   return store.update(owner, state => { state.profile = profile; return profile; });
+}
+
+export async function updateCadence(store: ArchiveStore, owner: string, input: { fast?: number; standard?: number }, now = new Date()) {
+  const clean = normalizeCadence(input);
+  return store.update(owner, state => {
+    state.cadence = { ...state.cadence, ...clean };
+    for (const key of Object.keys(state.cadence) as Array<keyof Cadence>) {
+      if (state.cadence[key] === undefined) delete state.cadence[key];
+    }
+    activity(state, { title: "Frecuencia de búsqueda", id: "" }, "Horario actualizado", now.toISOString());
+    return state.cadence;
+  });
 }
 
 export async function makeDraft(store: ArchiveStore, owner: string, id: string, language: "es" | "pt") {

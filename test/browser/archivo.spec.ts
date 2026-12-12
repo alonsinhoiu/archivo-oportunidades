@@ -24,16 +24,22 @@ test("abandona datos privados al liberar para un invitado y permite revocar desd
   await detail.getByRole("button", { name: "Confirmar publicación" }).click();
   await expect(page.getByRole("status")).toHaveText("Vacante liberada para tus colegas.");
   await page.getByRole("button", { name: "Lista compartida" }).click();
-  await page.getByRole("button", { name: "Crear enlace de invitación" }).click();
+  await page.getByLabel("Correo de la persona").fill("colega@ejemplo.cl");
+  await page.getByRole("button", { name: "Crear invitación" }).click();
   const invite = page.getByLabel("Enlace de invitación");
   await expect(invite).toHaveValue(/\/compartidas\//);
   const address = await invite.inputValue();
 
   const guest = await browser.newPage();
   await guest.goto(address);
+  await expect(guest.getByRole("link", { name: job.title })).toBeVisible();
+  await expect(guest.getByText(/interno@example|Una nota solo|Ana Prueba|Soy Alonso/)).toHaveCount(0);
+  await guest.getByRole("link", { name: job.title }).click();
   await expect(guest.getByRole("heading", { name: job.title })).toBeVisible();
   await expect(guest.getByText(/interno@example|Una nota solo|Ana Prueba|Soy Alonso/)).toHaveCount(0);
   await expect(guest.getByRole("link", { name: "Abrir aviso original" })).toHaveAttribute("href", job.actionUrl!);
+  await guest.getByRole("link", { name: "Volver a la lista" }).click();
+  await expect(guest.getByRole("heading", { name: "Vacantes de Psicología" })).toBeVisible();
   await page.getByRole("button", { name: "Revocar" }).click();
   await expect(page.getByRole("status")).toHaveText("Acceso revocado.");
   await guest.reload();

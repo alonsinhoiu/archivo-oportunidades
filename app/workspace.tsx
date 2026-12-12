@@ -2,20 +2,88 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { canShare, categories, categoryLabels, cityOf, closeLabel, closingSoon, decisionLabels, eligibilityOf, formatDate, isRecent, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Category, type Entry, type EntryBrief, type Profile, type PsychologyArea, type State } from "../lib/domain";
+import { canShare, categories, categoryLabels, cityOf, closeLabel, closingSoon, decisionLabels, eligibilityOf, formatDate, historyFilterLabels, historyMatches, isRecent, psychologyAreaLabels, psychologyAreaOf, sourceGroupLabels, statusLabels, statusOf, summarizeMetrics, summarizePlan, type Category, type Entry, type EntryBrief, type HistoryFilter, type PlanStepState, type Profile, type PsychologyArea, type SourceGroup, type State } from "../lib/domain";
 import { EntryDetail, type Act } from "./entry-detail";
 
 type Payload = {
   asOf: number;
   alertInbox: string | null;
   state: Omit<State, "invites"> & { invites: Omit<State["invites"][number], "hash">[] };
-  sources: { id: string; label: string; minutes: number; available: boolean }[];
+  sources: { id: string; label: string; minutes: number; scope: "fast" | "standard" | "broad"; available: boolean }[];
 };
-type View = "inbox" | "startups" | "agenda" | "history" | "shared" | "sources" | "profile";
+
+function cadenceLabel(minutes: number) {
+  return minutes < 60 ? `Cada ${minutes} min` : `Cada ${minutes / 60} h`;
+}
+type View = "inbox" | "startups" | "agenda" | "history" | "metrics" | "plan" | "shared" | "sources" | "profile";
 const viewLabels: Record<View, string> = {
   inbox: "Oportunidades", startups: "Startups", agenda: "Agenda", history: "Historial",
-  shared: "Lista compartida", sources: "Fuentes y alertas", profile: "Perfil privado",
+  metrics: "Métricas", plan: "Plan del agente", shared: "Lista compartida", sources: "Fuentes y alertas", profile: "Perfil privado",
 };
+
+function formatLatency(ms: number | null) {
+  if (ms === null) return "Sin datos";
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+const groupOrder: SourceGroup[] = ["empleadores", "linkedin", "rondas", "hackatones"];
+
+const planStepLabels: Record<PlanStepState["status"], string> = { done: "Completado", running: "En curso", pending: "Pendiente", retry: "Reintento pendiente" };
+const planStepTags: Record<PlanStepState["status"], string> = { done: "tag open", running: "tag pending", pending: "tag", retry: "tag pending" };
+
+function AgentPlan({ steps, running, briefs }: { steps: PlanStepState[]; running: boolean; briefs: { title: string; model: string; at: string }[] }) {
+  return <div className="sources-layout">
+    <div className="panel"><h2>Plan de investigación</h2>
+      {running && <p className="notice" role="status">Búsqueda en curso. Este plan se actualiza al terminar la corrida.</p>}
+      <ul className="ledger">{steps.map((step, index) => <li key={step.title}><div><strong>{index + 1}. {step.title}</strong><small>{step.detail}</small></div><span className={planStepTags[step.status]}>{planStepLabels[step.status]}</span></li>)}</ul>
+    </div>
+    <div className="stack">
+      <div className="panel"><h2>Presupuesto por pista</h2>
+        <p className="muted">Límite de 3 expansiones por pista. Al llegar al límite, el agente registra la evidencia disponible.</p>
+      </div>
+      <div className="panel"><h2>Caché de resúmenes</h2>
+        {briefs.length ? <ul className="ledger">{briefs.slice(0, 5).map(item => <li key={item.title + item.at}><div><strong>{item.title}</strong><small>Modelo: {item.model} · {formatDate(item.at)}</small></div><span className="tag open">Reutilizado</span></li>)}</ul>
+          : <p className="muted">Aún no hay resúmenes guardados. Se generan al abrir una ficha.</p>}
+      </div>
+    </div>
+  </div>;
+}
+
+function MetricsPanel({ metrics }: { metrics: ReturnType<typeof summarizeMetrics> }) {
+  return <div className="stack">
+    <div className="metric-cards">
+      <div className="metric-card"><strong>{metrics.cierresProximos}</strong><span>Cierres próximos · 7 días</span></div>
+      <div className="metric-card"><strong>{metrics.cerradasMes}</strong><span>Cerradas este mes</span></div>
+    </div>
+    <div className="metric-groups">
+      {groupOrder.map(group => {
+        const item = metrics.groups.find(metric => metric.group === group)!;
+        return <section key={group} className="panel metric-group">
+          <h2>{sourceGroupLabels[group]}</h2>
+          <dl>
+            <div><dt>Aportes únicos</dt><dd>{item.aportes}</dd></div>
+            <div><dt>Falsos abiertos</dt><dd>{item.falsosAbiertos}</dd></div>
+            <div><dt>Duplicados evitados</dt><dd>{item.duplicadosEvitados}</dd></div>
+            <div><dt>Latencia de detección</dt><dd>{formatLatency(item.latenciaMs)}</dd></div>
+          </dl>
+        </section>;
+      })}
+    </div>
+    <div className="panel">
+      <div className="runs-head"><h2>Últimas 10 corridas</h2><span className="muted">Hora de Santiago</span></div>
+      {metrics.corridas.length ? <div className="table-wrap"><table>
+        <thead><tr><th>Fecha y hora</th><th>Fuentes consultadas</th><th>Nuevas</th><th>Actualizadas</th></tr></thead>
+        <tbody>{metrics.corridas.map(run => <tr key={run.at}>
+          <td>{formatDate(run.at)}</td><td>{run.fuentes.join(" y ") || "—"}</td><td>{run.nuevas}</td><td>{run.actualizadas}</td>
+        </tr>)}</tbody>
+      </table></div> : <p className="empty">Aún no hay corridas en los últimos 7 días.</p>}
+    </div>
+  </div>;
+}
 const tabs = [{ key: "all", label: "Todas" }, ...(["review", "saved", "applied", "dismissed"] as const).map(key => ({ key, label: decisionLabels[key] }))];
 
 function ProfileForm({ profile, busy, act }: { profile: Profile; busy: boolean; act: Act }) {
@@ -87,10 +155,25 @@ function sourceLabel(entry: Entry) {
   return null;
 }
 
-function EntryTable({ entries, selected, select, residence, now, countdown = false }: { entries: Entry[]; selected: string; select: (entry: string) => void; residence: string; now: Date; countdown?: boolean }) {
+function AgendaTable({ entries, selected, select, now }: { entries: Entry[]; selected: string; select: (entry: string) => void; now: Date }) {
+  return <div className="table-wrap"><table>
+    <thead><tr><th>Oportunidad</th><th>Fecha de cierre</th><th>Tipo</th><th>Cuenta regresiva</th></tr></thead>
+    <tbody>{entries.map(entry => {
+      const left = entry.closesAt ? Math.ceil((Date.parse(entry.closesAt) - +now) / 86_400_000) : null;
+      return <tr key={entry.id} className={entry.id === selected ? "selected-row" : ""}>
+        <td><button className="row-link" onClick={() => select(entry.id)}>{entry.title}</button><small>{entry.organization}</small></td>
+        <td>{entry.deadlineText ?? (entry.closesAt ? formatDate(entry.closesAt) : "Por confirmar")}</td>
+        <td>{entry.kind === "event" ? "Inscripción" : "Postulación"}</td>
+        <td>{left === null ? <span className="muted">—</span> : <span className={"tag " + (left <= 7 ? "pending" : "signal")}>{closeLabel(entry, now) ?? ""}</span>}</td>
+      </tr>;
+    })}</tbody>
+  </table></div>;
+}
+
+function EntryTable({ entries, selected, select, residence, now }: { entries: Entry[]; selected: string; select: (entry: string) => void; residence: string; now: Date }) {
   if (!entries.length) return <div className="empty">No hay oportunidades con estos filtros. Ajusta la búsqueda o añade un enlace.</div>;
   return <div className="table-wrap"><table>
-    <thead><tr><th>Oportunidad</th><th>Ubicación</th><th>Idioma</th><th>Estado</th></tr></thead>
+    <thead><tr><th>Oportunidad</th><th>Ubicación</th><th>Cierre</th><th>Estado</th></tr></thead>
     <tbody>{entries.map(entry => {
       const status = statusOf(entry, now);
       const src = sourceLabel(entry);
@@ -104,9 +187,8 @@ function EntryTable({ entries, selected, select, residence, now, countdown = fal
           </div>;
         })()}</td>
         <td>{entry.location ?? "Por confirmar"}{entry.modality && <small>{entry.modality}</small>}</td>
-        <td>{entry.language ?? "Por confirmar"}</td>
+        <td>{entry.deadlineText ?? (entry.closesAt ? formatDate(entry.closesAt) : "Por confirmar")}</td>
         <td><span className={"tag " + status}>{statusLabels[status]}</span>
-          {countdown && status === "open" && closeLabel(entry, now) && <small className="excluded">{closeLabel(entry, now)}</small>}
           {eligibilityOf(entry, residence) === "incompatible" && <small className="excluded">Residencia incompatible</small>}
           {entry.decision !== "review" && <small>{decisionLabels[entry.decision]}</small>}</td>
       </tr>;
@@ -138,7 +220,11 @@ export default function Workspace() {
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
   const [invite, setInvite] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [cadenceFast, setCadenceFast] = useState("");
+  const [cadenceStandard, setCadenceStandard] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
 
   const refresh = useCallback(async () => {
     const response = await fetch("/api/archive", { cache: "no-store" });
@@ -185,6 +271,17 @@ export default function Workspace() {
   };
 
   const closeDetail = useCallback(() => setSelected(""), []);
+  async function saveCadence(event: FormEvent) {
+    event.preventDefault();
+    const params: { fast?: number; standard?: number } = {};
+    if (cadenceFast.trim()) params.fast = Number(cadenceFast);
+    if (cadenceStandard.trim()) params.standard = Number(cadenceStandard);
+    if (await act({ type: "cadence", ...params })) {
+      setCadenceFast("");
+      setCadenceStandard("");
+    }
+  }
+
   const handleBrief = useCallback((id: string, brief: EntryBrief) => {
     setPayload(prev => prev ? {
       ...prev,
@@ -193,6 +290,7 @@ export default function Workspace() {
   }, []);
 
   function clearFilters() {
+    setHistoryFilter("all");
     setQuery("");
     setCountry("");
     setCity("");
@@ -285,6 +383,8 @@ export default function Workspace() {
     inbox: "Revisa ofertas y convocatorias, guarda las que te interesen y vuelve a ellas cuando quieras.",
     startups: "Señales procedentes de premios, financiamiento y convocatorias que vale la pena seguir.",
     agenda: "Cierres confirmados de vacantes y hackatones.",
+    metrics: "Rendimiento de las fuentes en los últimos 7 días.",
+    plan: "Cómo investiga el agente y qué presupuesto usa por pista.",
     history: "Registro de oportunidades detectadas, actualizadas y compartidas.",
     shared: "Solo las vacantes de Psicología que decidas liberar.",
     sources: "Últimas verificaciones y frecuencia de búsqueda por fuente.",
@@ -295,7 +395,7 @@ export default function Workspace() {
     <aside className={"sidebar" + (mobileMenu ? " visible-mobile" : "")}>
       <div className="brand"><strong>Archivo</strong><small>Espacio privado</small></div>
       <nav aria-label="Secciones">
-        {(["inbox", "startups", "agenda", "history"] as const).map(item => <button key={item} className={view === item && category === "all" ? "active" : ""} onClick={() => navigate(item)}><span>{viewLabels[item]}</span>{state && navCounts[item] !== undefined && <span className="nav-count" aria-hidden="true">{navCounts[item]}</span>}</button>)}
+        {(["inbox", "startups", "agenda", "history", "metrics", "plan"] as const).map(item => <button key={item} className={view === item && category === "all" ? "active" : ""} onClick={() => navigate(item)}><span>{viewLabels[item]}</span>{state && navCounts[item as View] !== undefined && <span className="nav-count" aria-hidden="true">{navCounts[item as View]}</span>}</button>)}
         <div className="nav-group"><span>Búsquedas guardadas</span>{categories.filter(item => item !== "unknown" && item !== "startup").map(item => {
           const count = entries.filter(entry => entry.category === item && entry.decision !== "dismissed").length;
           return <button key={item} className={category === item ? "active" : ""} onClick={() => navigate("inbox", item)}><span>{categoryLabels[item]}</span>{state && <span className="nav-count" aria-hidden="true">{count}</span>}</button>;
@@ -339,42 +439,101 @@ export default function Workspace() {
               {hasActiveFilters && <button type="button" onClick={clearFilters}>Limpiar filtros</button>}
             </div>
             <div className="results-bar muted">Mostrando {results.length} {results.length === 1 ? "oportunidad" : "oportunidades"}</div>
-            <EntryTable entries={results} selected={selected} select={setSelected} residence={residence} now={nowDate} />
+            {!entries.length ? <div className="panel"><h2>Todavía no hay oportunidades</h2>
+              <p className="muted">Ejecuta una búsqueda para encontrar oportunidades o guarda un aviso desde su enlace.</p>
+              <div className="actions"><button className="primary" disabled={busy} onClick={() => void act({ type: "search" })}>Buscar ahora</button><button disabled={busy} onClick={() => { setError(""); setImporting(true); }}>Añadir enlace</button></div>
+            </div> : <EntryTable entries={results} selected={selected} select={setSelected} residence={residence} now={nowDate} />}
           </>}
           {state && view === "agenda" && <>
             {!!urgentAgenda.length && <><h2 className="section-title">Cierran en los próximos 7 días</h2>
-              <EntryTable entries={urgentAgenda} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} countdown /></>}
+              <AgendaTable entries={urgentAgenda} selected={selected} select={setSelected} now={new Date(now)} /></>}
             {!!laterAgenda.length && <><h2 className="section-title">Otros cierres confirmados</h2>
-              <EntryTable entries={laterAgenda} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} countdown /></>}
-            {!activeAgenda.length && <p className="empty">Sin cierres confirmados por ahora.</p>}
+              <AgendaTable entries={laterAgenda} selected={selected} select={setSelected} now={new Date(now)} /></>}
+            {!activeAgenda.length && <div className="panel"><h2>Sin cierres confirmados por ahora</h2>
+              <p className="muted">Busca nuevas oportunidades o añade un aviso con fecha de cierre.</p>
+              <div className="actions"><button className="primary" disabled={busy} onClick={() => void act({ type: "search" })}>Buscar ahora</button><button disabled={busy} onClick={() => { setError(""); setImporting(true); }}>Añadir enlace</button></div>
+            </div>}
           </>}
-          {state && view === "history" && <div className="panel"><ul className="ledger">{state.history.map(event => <li key={event.id}><div><button className="row-link" onClick={() => setSelected(event.entryId)}>{event.title}</button><small>{event.label}</small></div><time dateTime={event.at}>{formatDate(event.at)}</time></li>)}</ul>{!state.history.length && <p className="muted">Todavía no hay actividad.</p>}</div>}
+          {state && view === "history" && <>
+            <div className="tabs" aria-label="Filtrar actividad">{(Object.keys(historyFilterLabels) as HistoryFilter[]).map(item => <button key={item} aria-pressed={historyFilter === item} className={historyFilter === item ? "active-tab" : ""} onClick={() => setHistoryFilter(item)}>{historyFilterLabels[item]}</button>)}</div>
+            {(() => {
+              const rows = state.history.filter(event => historyMatches(event.label, historyFilter));
+              if (!rows.length) return <p className="empty">{state.history.length ? "Sin actividad con este filtro." : "Todavía no hay actividad."}</p>;
+              return <div className="table-wrap"><table>
+                <thead><tr><th>Oportunidad</th><th>Fecha</th><th>Actividad</th><th>Observación</th></tr></thead>
+                <tbody>{rows.map(event => <tr key={event.id}>
+                  <td><button className="row-link" onClick={() => setSelected(event.entryId)}>{event.title}</button></td>
+                  <td>{formatDate(event.at)}</td>
+                  <td>{event.label}</td>
+                  <td>{event.detail ?? <span className="muted">—</span>}</td>
+                </tr>)}</tbody>
+              </table></div>;
+            })()}
+          </>}
+          {state && view === "metrics" && <MetricsPanel metrics={summarizeMetrics(state, nowDate)} />}
+          {state && view === "plan" && <AgentPlan running={Boolean(state.running)} briefs={entries.filter(entry => entry.aiBrief).sort((a, b) => (b.aiBrief?.generatedAt ?? "").localeCompare(a.aiBrief?.generatedAt ?? "")).slice(0, 5).map(entry => ({ title: entry.title, model: entry.aiBrief?.model ?? "—", at: entry.aiBrief?.generatedAt ?? "" }))} steps={summarizePlan(state.runs, id => {
+            const scope = (payload?.sources ?? []).find(source => source.id === id)?.scope;
+            return scope === "fast" || scope === "standard" || scope === "broad" ? scope : null;
+          })} />}
           {state && view === "shared" && <>
-            <div className="panel stack"><h2>Acceso de colegas</h2>
-              <p className="muted">Cada enlace da acceso de lectura durante 30 días. Puedes revocarlo aquí.</p>
-              <button className="primary" onClick={() => act({ type: "invite" })} disabled={busy}>Crear enlace de invitación</button>
+            <div className="panel stack"><h2>Invitar a un colega</h2>
+              <p className="muted">La invitación da acceso de lectura a la lista compartida de Psicología.</p>
+              <form className="stack" onSubmit={event => {
+                event.preventDefault();
+                if (!inviteEmail.trim()) { setError("Escribe el correo de la persona invitada."); return; }
+                void (async () => {
+                  const result = await act({ type: "invite", email: inviteEmail.trim() });
+                  if (result) setInviteEmail("");
+                })();
+              }}>
+                <label>Correo de la persona<input type="email" required maxLength={320} value={inviteEmail} onChange={event => setInviteEmail(event.target.value)} placeholder="correo@ejemplo.cl" disabled={busy} /></label>
+                <div className="notice"><strong>Permiso de lectura</strong><p>Puede filtrar la lista y abrir los enlaces originales.</p></div>
+                {state.invites.filter(item => Date.parse(item.expiresAt) > now).length >= 10 && <div className="notice warning" role="status"><strong>10 de 10 invitaciones activas</strong><p>Solo se pueden mantener 10 invitaciones activas. Revoca una antes de crear otra.</p></div>}
+                <div className="actions"><button type="button" onClick={() => document.getElementById("invites-admin")?.scrollIntoView({ behavior: "smooth" })}>Administrar invitaciones</button><button className="primary" type="submit" disabled={busy || state.invites.filter(item => Date.parse(item.expiresAt) > now).length >= 10}>Crear invitación</button></div>
+              </form>
               {invite && <div className="actions"><input aria-label="Enlace de invitación" readOnly value={invite} onFocus={event => event.target.select()} /><button onClick={async () => {
                 try { await navigator.clipboard.writeText(invite); setNotice("Enlace copiado."); } catch { setNotice("Selecciona el enlace para copiarlo."); }
               }}>Copiar enlace</button></div>}
-              <ul className="ledger">{state.invites.filter(item => Date.parse(item.expiresAt) > now).map(item => <li key={item.id}><div>Invitación <small>Vence {formatDate(item.expiresAt)}</small></div><button disabled={busy} onClick={() => { setInvite(""); void act({ type: "revoke", id: item.id }); }}>Revocar</button></li>)}</ul>
+              <ul className="ledger" id="invites-admin">{state.invites.filter(item => Date.parse(item.expiresAt) > now).map(item => <li key={item.id}><div>{item.email ?? "Invitación"} <small>Vence {formatDate(item.expiresAt)}</small></div><button disabled={busy} onClick={() => { setInvite(""); void act({ type: "revoke", id: item.id }); }}>Revocar</button></li>)}</ul>
             </div>
             <h2 className="section-title">Vacantes liberadas</h2>
             <EntryTable entries={entries.filter(entry => entry.sharedAt && canShare(entry, new Date(now)))} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} />
           </>}
           {state && view === "sources" && <>
-            <div className="panel"><h2>Fuentes de búsqueda</h2><ul className="ledger">{payload.sources.map(source => {
-              const last = state.sources[source.id];
-              return <li key={source.id}><div><strong>{source.label}</strong><small>Cada {source.minutes < 60 ? source.minutes + " min" : source.minutes / 60 + " h"} · {last?.lastAt ? "Última verificación " + formatDate(last.lastAt) : "Sin ejecución confirmada"}</small></div>
-                <span className={"tag " + (last?.status === "error" ? "pending" : "open")}>{!source.available ? "Por conectar" : last?.status === "error" ? "Reintento pendiente" : "Disponible"}</span></li>;
-            })}</ul></div>
+            <div className="sources-layout">
+              <div className="panel"><h2>Fuentes de búsqueda</h2><ul className="ledger">{payload.sources.map(source => {
+                const last = state.sources[source.id];
+                const effective = (source.scope === "fast" || source.scope === "standard") ? state.cadence?.[source.scope] ?? source.minutes : source.minutes;
+                return <li key={source.id}><div><strong>{source.label}</strong><small>{cadenceLabel(effective)} · {last?.lastAt ? "Última comprobación: " + formatDate(last.lastAt) : "Sin ejecución confirmada"}</small></div>
+                  <span className={"tag " + (last?.status === "error" ? "pending" : "open")}>{!source.available ? "Por conectar" : last?.status === "error" ? "Reintento pendiente" : "Disponible"}</span></li>;
+              })}</ul>
+                {payload.sources.some(source => state.sources[source.id]?.status === "error") && <div className="notice warning" role="status">
+                  <strong>Límite de solicitudes o fuente sin respuesta</strong>
+                  {payload.sources.filter(source => state.sources[source.id]?.status === "error").map(source => {
+                    const last = state.sources[source.id];
+                    return <p key={source.id}>{source.label}: {last?.message ?? "El proveedor limitó las consultas o no respondió."}{last?.nextAt ? ` Próximo intento: ${formatDate(last.nextAt)}.` : ""} Si vuelve a fallar, la espera sube.</p>;
+                  })}
+                </div>}
+              </div>
+              <div className="panel"><h2>Horario de búsqueda</h2>
+                <p className="muted">Horario de Santiago · ejemplo de configuración</p>
+                <form className="stack" onSubmit={saveCadence}>
+                  <label>Vacantes rápidas (min)<input type="number" min={5} max={1440} value={cadenceFast} onChange={e => setCadenceFast(e.target.value)} placeholder="Cada 30 min" /></label>
+                  <label>Resto de vacantes (min)<input type="number" min={5} max={1440} value={cadenceStandard} onChange={e => setCadenceStandard(e.target.value)} placeholder="Cada 60 min" /></label>
+                  <p className="muted">Descubrimiento de startups y eventos: cada 12 horas, con revisión extra al detectar una pista.</p>
+                  <button className="primary" disabled={busy}>Guardar frecuencia</button>
+                </form>
+              </div>
+            </div>
             <div className="panel"><h2>Alertas de LinkedIn</h2>
               <p className="muted">{payload.alertInbox ? "Reenvía las alertas a " + payload.alertInbox + ". Solo se guardarán los enlaces de empleo." : "Buzón por conectar. También puedes pegar un enlace de LinkedIn en la bandeja."}</p>
+              <div className="actions"><button type="button" onClick={() => setImporting(true)} disabled={busy}>Configurar alertas de LinkedIn</button></div>
             </div>
             <div className="panel"><h2>Últimas ejecuciones</h2><ul className="ledger">{state.runs.slice(0, 10).map(run => <li key={run.id}><div>{formatDate(run.startedAt)}<small>{run.sources.map(s => s.status === "error" ? s.id + " sin respuesta" : s.found + " en " + s.id).join(" · ")}</small></div><span>{run.added} nuevas</span></li>)}</ul>{!state.runs.length && <p className="muted">Aún no se ha ejecutado una búsqueda.</p>}</div>
           </>}
           {state && view === "profile" && <ProfileForm profile={state.profile} busy={busy} act={act} />}
         </div>
-        {chosen && state && <EntryDetail key={chosen.id} entry={chosen} profile={state.profile} now={new Date(now)} busy={busy} act={act} close={closeDetail} onBrief={handleBrief} />}
+        {chosen && state && <EntryDetail key={chosen.id} entry={chosen} profile={state.profile} now={new Date(now)} busy={busy} act={act} close={closeDetail} onBrief={handleBrief} history={state.history} />}
       </main>
     </div>
     {importing && <ImportDialog onClose={() => setImporting(false)} act={act} busy={busy} error={error} />}

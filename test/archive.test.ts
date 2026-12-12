@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { importLink, changePublication, createInvite, revokeInvite, runDiscovery, updateEntry, makeDraft, updateProfile } from "../lib/engine";
-import { closeLabel, closingSoon, eligibilityOf, isRecent, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
+import { importLink, changePublication, createInvite, revokeInvite, runDiscovery, updateCadence, updateEntry, makeDraft, updateProfile } from "../lib/engine";
+import { closeLabel, closingSoon, eligibilityOf, groupOfEntry, groupOfSource, historyMatches, isRecent, publicUrl, statusOf, summarizeMetrics, summarizePlan, urlIdentity, type Observation } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
 import { accorPostingLinks, chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
@@ -125,7 +125,7 @@ test("la lista de colegas omite notas, borradores, nombre de contacto y direccio
   const store = new LocalStore(":memory:");
   const entry = await addJob(store);
   await updateEntry(store, owner, entry.id, { draft: "Borrador secreto", note: "Nota secreta" }, at);
-  const { token, id } = await createInvite(store, owner, at);
+  const { token, id } = await createInvite(store, owner, "colega@ejemplo.cl", at);
   assert.deepEqual(await store.guest(token, at), { entries: [] });
   await changePublication(store, owner, entry.id, true, at);
   const shared = await store.guest(token, at);
@@ -139,7 +139,7 @@ test("la lista de colegas omite notas, borradores, nombre de contacto y direccio
 test("retirar o descartar no deja una ficha visible y guardar de nuevo no la republica", async () => {
   const store = new LocalStore(":memory:");
   const entry = await addJob(store);
-  const { token } = await createInvite(store, owner, at);
+  const { token } = await createInvite(store, owner, "colega@ejemplo.cl", at);
   await changePublication(store, owner, entry.id, true, at);
   await changePublication(store, owner, entry.id, false, at);
   assert.equal((await store.guest(token, at))?.entries.length, 0);
@@ -152,10 +152,12 @@ test("retirar o descartar no deja una ficha visible y guardar de nuevo no la rep
 test("las invitaciones activas tienen tope y se puede crear al revocar", async () => {
   const store = new LocalStore(":memory:");
   const ids: string[] = [];
-  for (let i = 0; i < 10; i++) ids.push((await createInvite(store, owner, at)).id);
-  await assert.rejects(() => createInvite(store, owner, at), /Solo se pueden mantener 10/);
+  for (let i = 0; i < 10; i++) ids.push((await createInvite(store, owner, `colega${i}@ejemplo.cl`, at)).id);
+  assert.equal((await store.get(owner)).invites[0].email, "colega0@ejemplo.cl");
+  await assert.rejects(() => createInvite(store, owner, "colega@ejemplo.cl", at), /Solo se pueden mantener 10/);
+  await assert.rejects(() => createInvite(store, owner, "sin-arroba", at), /correo válido/);
   await revokeInvite(store, owner, ids[0]);
-  await createInvite(store, owner, at);
+  await createInvite(store, owner, "colega@ejemplo.cl", at);
   assert.equal((await store.get(owner)).invites.length, 10);
 });
 
@@ -955,6 +957,122 @@ test("closingSoon destaca cierres de 7 días y el cierre queda registrado una so
   await store.update(owner, state => reconcile(state, past, checkedAt).entry);
   const labels = (await store.get(owner)).history.map(item => item.label);
   assert.equal(labels.filter(item => item === "Cerrada").length, 1);
+});
+
+test("atribuye grupos por fuente y por ficha con equivalencia de LinkedIn", () => {
+  assert.equal(groupOfSource("municipal"), "empleadores");
+  assert.equal(groupOfSource("sus"), "hackatones");
+  assert.equal(groupOfSource("pending"), "linkedin");
+  assert.equal(groupOfSource("desconocida"), null);
+  assert.equal(groupOfEntry(job), "empleadores");
+  assert.equal(groupOfEntry(blankObservation(linkedJob)), "linkedin");
+});
+
+test("summarizeMetrics agrupa aportes, falsos, duplicados y latencia con datos reales", async () => {
+  const store = new LocalStore(":memory:");
+  const seeded = await store.update(owner, state => reconcile(state, { ...job, publishedAt: "2026-12-09T19:00:00.000Z" }, checkedAt).entry);
+  await updateEntry(store, owner, seeded.id, { decision: "dismissed" });
+  await store.update(owner, state => reconcile(state, { ...job, externalId: "municipio:esf9", canonicalUrl: publicJob + "9", closesAt: "2026-12-12T19:00:00.000Z" }, checkedAt).entry);
+  await store.update(owner, state => reconcile(state, { ...job, externalId: "municipio:esf0", canonicalUrl: publicJob + "0", closesAt: "2026-12-01T00:00:00.000Z" }, checkedAt).entry);
+  await store.update(owner, state => {
+    state.runs = [{
+      id: "r1", startedAt: "2026-12-10T18:00:00.000Z", endedAt: "2026-12-10T18:00:10.000Z",
+      sources: [
+        { id: "municipal", status: "ok", found: 3, added: 2, updated: 1 },
+        { id: "sus", status: "error", found: 0 },
+      ],
+      added: 2, updated: 1,
+    }];
+    return state.runs;
+  });
+  const summary = summarizeMetrics(await store.get(owner), at);
+  const empleadores = summary.groups.find(item => item.group === "empleadores")!;
+  assert.equal(empleadores.aportes, 2);
+  assert.equal(empleadores.duplicadosEvitados, 1);
+  assert.equal(empleadores.falsosAbiertos, 1);
+  assert.equal(empleadores.corridas, 1);
+  assert.equal(empleadores.errores, 0);
+  assert.equal(empleadores.latenciaMs, 86_400_000);
+  const hackatones = summary.groups.find(item => item.group === "hackatones")!;
+  assert.equal(hackatones.errores, 1);
+  assert.equal(hackatones.aportes, 0);
+  assert.equal(summary.cierresProximos, 1);
+  assert.equal(summary.cerradasMes, 1);
+  assert.deepEqual(summary.corridas[0].fuentes, ["Páginas de empleadores", "Calendarios de hackatones"]);
+  assert.equal(summary.corridas[0].nuevas, 2);
+});
+
+test("la frecuencia personalizada rige el próximo intento y rechaza rangos inválidos", async () => {
+  const store = new LocalStore(":memory:");
+  await updateCadence(store, owner, { fast: 45 }, at);
+  assert.deepEqual((await store.get(owner)).cadence, { fast: 45 });
+  const fast = { ...source("cadence", async () => [job]), scope: "fast" as const };
+  const res = await runDiscovery(store, owner, { now: at, configured: [fast] });
+  const state = await store.get(owner);
+  assert.equal(Date.parse(state.sources.cadence.nextAt!) - Date.parse(res.run!.endedAt), 45 * 60_000);
+  await assert.rejects(() => updateCadence(store, owner, { fast: 3 }, at), /entre 5 y 1440/);
+  await assert.rejects(() => updateCadence(store, owner, {}, at), /al menos una frecuencia/);
+});
+
+test("runDiscovery registra aportes y actualizaciones por fuente", async () => {
+  const store = new LocalStore(":memory:");
+  await store.update(owner, state => reconcile(state, job, checkedAt).entry);
+  const a: Source = { ...source("a", async () => []), scope: "fast" };
+  const b: Source = { ...source("b", async () => []), scope: "standard" };
+  const collect: typeof runSources = async list => list.map(item => ({
+    report: { id: item.id, status: "ok" as const, found: 1 },
+    findings: item.id === "a"
+      ? [{ ...job, title: "Psicología clínica · caso actualizado" }]
+      : [{ ...blankObservation(publicJob + "-nueva"), kind: "job" as const, category: "psychology" as const, title: "Nueva vacante", verification: "confirmed" as const }],
+  }));
+  const res = await runDiscovery(store, owner, { now: at, configured: [a, b], collect });
+  const byId = new Map(res.run?.sources.map(item => [item.id, item]));
+  assert.equal(byId.get("a")?.added, 0);
+  assert.equal(byId.get("a")?.updated, 1);
+  assert.equal(byId.get("b")?.added, 1);
+  assert.equal(byId.get("b")?.updated, 0);
+});
+
+test("el historial detalla cierres confirmados y liberaciones", async () => {
+  const store = new LocalStore(":memory:");
+  const base = { ...job, externalId: "otro:1", canonicalUrl: publicJob + "1" };
+  const open = await store.update(owner, state => reconcile(state, base, checkedAt).entry);
+  await changePublication(store, owner, open.id, true, at);
+  await store.update(owner, state => reconcile(state, { ...base, closesAt: "2026-12-09T12:00:00.000Z" }, checkedAt).entry);
+  await store.update(owner, state => reconcile(state, { ...job, externalId: "otro:2", canonicalUrl: publicJob + "2" }, checkedAt).entry);
+  await store.update(owner, state => reconcile(state, { ...job, externalId: "otro:2", canonicalUrl: publicJob + "2", closesAt: "2026-12-09T12:00:00.000Z", evidence: [] }, checkedAt).entry);
+  const closed = (await store.get(owner)).history.filter(item => item.label === "Cerrada").map(item => item.detail);
+  assert.deepEqual(closed, ["Se cumplió la fecha de cierre.", "La fuente oficial confirmó el cierre."]);
+  const shared = (await store.get(owner)).history.find(item => item.label === "Liberada para colegas");
+  assert.equal(shared?.detail, "Acceso de lectura durante 30 días.");
+});
+
+test("historyMatches filtra por tipo de actividad", () => {
+  assert.equal(historyMatches("Cerrada", "closed"), true);
+  assert.equal(historyMatches("Liberada para colegas", "shared"), true);
+  assert.equal(historyMatches("Retirada de la lista", "revoked"), true);
+  assert.equal(historyMatches("Postulada", "applied"), true);
+  assert.equal(historyMatches("Descartada", "dismissed"), true);
+  assert.equal(historyMatches("Detectada", "all"), true);
+  assert.equal(historyMatches("Detectada", "closed"), false);
+  assert.equal(historyMatches("Verificación actualizada", "all"), true);
+});
+
+test("summarizePlan ordena fases, marca reintentos y resume el registro", () => {
+  const runs = [{
+    id: "r1", startedAt: "2026-12-10T18:00:00.000Z", endedAt: "2026-12-10T18:00:10.000Z",
+    sources: [
+      { id: "a", status: "ok" as const, found: 2, added: 1, updated: 0 },
+      { id: "b", status: "error" as const, found: 0, message: "sin respuesta" },
+      { id: "c", status: "ok" as const, found: 1, added: 0, updated: 1 },
+    ],
+    added: 1, updated: 1,
+  }];
+  const scope = (id: string) => id === "a" ? "fast" as const : id === "b" ? "standard" as const : id === "c" ? "broad" as const : null;
+  const steps = summarizePlan(runs, scope);
+  assert.deepEqual(steps.map(item => item.status), ["done", "retry", "done", "done"]);
+  assert.equal(steps[3].detail, "1 nueva · 1 actualizada.");
+  assert.deepEqual(summarizePlan([], () => null).map(item => item.status), ["pending", "pending", "pending", "pending"]);
 });
 
 test("la detección rápida corre antes que la verificación amplia y los reintentos van al final", async () => {

@@ -37,8 +37,8 @@ function match(current: Entry, incoming: Observation) {
   return false;
 }
 
-export function activity(state: State, entry: Entry, label: string, at: string) {
-  state.history.unshift({ id: randomUUID(), title: entry.title, entryId: entry.id, label, at });
+export function activity(state: State, entry: Pick<Entry, "title" | "id">, label: string, at: string, detail?: string | null) {
+  state.history.unshift({ id: randomUUID(), title: entry.title, entryId: entry.id, label, detail: detail ?? null, at });
   state.history = state.history.slice(0, 1000);
 }
 
@@ -76,6 +76,9 @@ export function reconcile(state: State, observation: Observation, at: string) {
   }
   const updated = before !== [found.verification, found.closesAt, found.title, found.canonicalUrl].join("|");
   if (updated) activity(state, found, "Verificación actualizada", at);
-  if (wasOpen && statusOf(found, new Date(at)) === "closed") activity(state, found, "Cerrada", at);
+  if (wasOpen && statusOf(found, new Date(at)) === "closed") {
+    const confirmed = observation.evidence.some(item => item.role === "official" && item.checkedAt === at);
+    activity(state, found, "Cerrada", at, confirmed ? "La fuente oficial confirmó el cierre." : "Se cumplió la fecha de cierre.");
+  }
   return { entry: found, added: false, updated };
 }

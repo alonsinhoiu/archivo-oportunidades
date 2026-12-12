@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { currentOwner, sameOrigin } from "../../../lib/auth";
-import { decisions } from "../../../lib/domain";
+import { CADENCE_MAX, CADENCE_MIN, decisions } from "../../../lib/domain";
 import { sources } from "../../../lib/discovery";
-import { changePublication, createInvite, importLink, makeDraft, revokeInvite, runDiscovery, summarizeEntry, updateEntry, updateProfile } from "../../../lib/engine";
+import { changePublication, createInvite, importLink, makeDraft, revokeInvite, runDiscovery, summarizeEntry, updateCadence, updateEntry, updateProfile } from "../../../lib/engine";
 import { inboundSettings } from "../../../lib/inbound";
 import { getStore } from "../../../lib/storage";
 
@@ -17,9 +17,10 @@ const schema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("publish"), id: uuid, publish: z.boolean() }),
   z.object({ type: z.literal("draft"), id: uuid, language: z.enum(["es", "pt"]) }),
   z.object({ type: z.literal("summarize"), id: uuid }),
-  z.object({ type: z.literal("invite") }),
+  z.object({ type: z.literal("invite"), email: z.string().trim().email().max(320) }),
   z.object({ type: z.literal("revoke"), id: uuid }),
   z.object({ type: z.literal("profile"), name: z.string().trim().min(1).max(100), residence: z.enum(["", "CL", "BR", "OTHER"]), languages: z.array(z.string().trim().min(1).max(40)).max(8), fields: z.string().max(4000) }),
+  z.object({ type: z.literal("cadence"), fast: z.number().int().min(CADENCE_MIN).max(CADENCE_MAX).optional(), standard: z.number().int().min(CADENCE_MIN).max(CADENCE_MAX).optional() }),
 ]);
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -37,7 +38,7 @@ export async function GET() {
       state: { ...state, invites: invites.map(({ id, createdAt, expiresAt }) => ({ id, createdAt, expiresAt })) },
       asOf: Date.now(),
       alertInbox: inbound?.owner === owner ? inbound.inbox : null,
-      sources: sources.map(({ id, label, minutes, available }) => ({ id, label, minutes, available: available?.() ?? true })),
+      sources: sources.map(({ id, label, minutes, scope, available }) => ({ id, label, minutes, scope, available: available?.() ?? true })),
     });
   } catch { return respond({ error: "No se pudo abrir la bandeja." }, 503); }
 }
@@ -60,9 +61,17 @@ export async function POST(request: Request) {
       case "publish": await changePublication(store, owner, input.id, input.publish); return respond({ message: input.publish ? "Vacante liberada para tus colegas." : "Vacante retirada." });
       case "draft": return respond(await makeDraft(store, owner, input.id, input.language));
       case "summarize": return respond(await summarizeEntry(store, owner, input.id));
-      case "invite": return respond(await createInvite(store, owner));
+      case "invite": return respond(await createInvite(store, owner, input.email));
       case "revoke": await revokeInvite(store, owner, input.id); return respond({ message: "Acceso revocado." });
       case "profile": await updateProfile(store, owner, { name: input.name, residence: input.residence, languages: input.languages, fields: input.fields }); return respond({ message: "Perfil guardado." });
+      case "cadence": {
+        try {
+          await updateCadence(store, owner, { fast: input.fast, standard: input.standard });
+        } catch (error) {
+          return respond({ error: error instanceof Error ? error.message : "Revisa los minutos ingresados." }, 400);
+        }
+        return respond({ message: "Horario guardado." });
+      }
     }
   } catch (error) {
     const safe = error instanceof Error && /^(La oportunidad|Pega un enlace|Usa una dirección|Solo se pueden|Selecciona una vacante|Otra operación)/.test(error.message);

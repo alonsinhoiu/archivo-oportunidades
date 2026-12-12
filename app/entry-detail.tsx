@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { canShare, categoryLabels, decisions, decisionLabels, eligibilityOf, formatDate, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Decision, type Entry, type EntryBrief, type Profile } from "../lib/domain";
+import { canShare, categoryLabels, decisions, decisionLabels, eligibilityOf, formatDate, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Activity, type Decision, type Entry, type EntryBrief, type Profile } from "../lib/domain";
 
 export type Act = (params: Record<string, unknown>, options?: { closeModal?: boolean }) => Promise<Record<string, unknown> | null>;
 
-export function EntryDetail({ entry, profile, now, busy, act, close, onBrief }: { entry: Entry; profile: Profile; now: Date; busy: boolean; act: Act; close: () => void; onBrief?: (id: string, brief: EntryBrief) => void }) {
+export function EntryDetail({ entry, profile, now, busy, act, close, onBrief, history }: { entry: Entry; profile: Profile; now: Date; busy: boolean; act: Act; close: () => void; onBrief?: (id: string, brief: EntryBrief) => void; history?: Activity[] }) {
   const [language, setLanguage] = useState<"es" | "pt">(entry.language === "Portugués" || /Brasil/.test(entry.location ?? "") ? "pt" : "es");
   const [draft, setDraft] = useState(entry.draft);
   const [decision, setDecision] = useState<Decision>(entry.decision);
@@ -37,6 +37,12 @@ export function EntryDetail({ entry, profile, now, busy, act, close, onBrief }: 
   const eligibility = eligibilityOf(entry, profile.residence);
   const psychArea = psychologyAreaOf(entry);
   const website = entry.actionUrl ?? entry.canonicalUrl;
+  const official = entry.evidence.filter(item => item.role === "official");
+  const unofficial = entry.evidence.filter(item => item.role !== "official");
+  const lastCheck = official.length
+    ? official.map(item => item.checkedAt).sort().reverse()[0]
+    : entry.checkedAt;
+  const trail = (history ?? []).filter(item => item.entryId === entry.id).slice(0, 8);
   const mail = entry.contact ? "mailto:" + entry.contact + "?subject=" + encodeURIComponent(
     (language === "pt" ? "Interesse na vaga de " : "Interés en la vacante de ") + entry.title,
   ) + "&body=" + encodeURIComponent(draft) : "";
@@ -76,13 +82,31 @@ export function EntryDetail({ entry, profile, now, busy, act, close, onBrief }: 
         {entry.salary && <><dt>Sueldo</dt><dd>{entry.salary}</dd></>}
         <dt>Cierre</dt><dd>{entry.deadlineText ?? formatDate(entry.closesAt)}</dd>
       </dl>
-      <ul className="sources-list">{entry.evidence.map(e => <li key={e.url}><a href={e.url} target="_blank" rel="noreferrer">{e.title}</a> <span className="muted">· {e.role === "official" ? "Oficial" : e.role === "context" ? "Contexto" : "Enlace añadido"}</span></li>)}</ul>
       <div className="actions">
         <a className="button" href={website} target="_blank" rel="noreferrer">Abrir aviso</a>
         {entry.needsReview || status === "pending" ? <button disabled={busy} onClick={() => act({ type: "import", url: entry.canonicalUrl })}>Verificar enlace</button> : null}
       </div>
     </section>
     {!!entry.requirements.length && <section><h3>Requisitos del aviso</h3><ul>{entry.requirements.map((item, i) => <li key={i}>{item}</li>)}</ul></section>}
+    <section className="panel"><h3>Auditoría</h3>
+      {official.length ? <>
+        <h4>Fuente oficial</h4>
+        <ul className="sources-list">{official.map(e => <li key={e.url}><a href={e.url} target="_blank" rel="noreferrer">{e.title}</a></li>)}</ul>
+        <p className="muted">Última comprobación · {formatDate(lastCheck)}</p>
+      </> : <p className="muted">Sin fuente oficial confirmada. Los datos están pendientes de verificar.</p>}
+      {!!unofficial.length && !!official.length && <div className="notice warning" role="status">
+        <strong>Discrepancia por revisar</strong>
+        <p>Hay {unofficial.length === 1 ? "una fuente no oficial" : `${unofficial.length} fuentes no oficiales`} además de la oficial. Revisa que coincidan antes de actuar.</p>
+      </div>}
+      {!!unofficial.length && <>
+        <h4>{official.length ? "Otras fuentes" : "Enlaces añadidos"}</h4>
+        <ul className="sources-list">{unofficial.map(e => <li key={e.url}><a href={e.url} target="_blank" rel="noreferrer">{e.title}</a> <span className="muted">· {e.role === "context" ? "Contexto" : "Enlace añadido"}</span></li>)}</ul>
+      </>}
+      {!!trail.length && <>
+        <h4>Historial de verificación</h4>
+        <ul className="ledger">{trail.map(item => <li key={item.id}><div>{item.label}</div><time dateTime={item.at}>{formatDate(item.at)}</time></li>)}</ul>
+      </>}
+    </section>
     {!!entry.followups.length && <section><h3>Pistas de seguimiento</h3><ul>{entry.followups.map(link => <li key={link}><a href={link} target="_blank" rel="noreferrer">{new URL(link).hostname}</a></li>)}</ul></section>}
     <form className="stack detail-form" onSubmit={save}>
       <section><h3>Estado y notas privadas</h3>
