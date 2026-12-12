@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importLink, changePublication, createInvite, revokeInvite, runDiscovery, updateEntry, makeDraft, updateProfile } from "../lib/engine";
-import { eligibilityOf, isRecent, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
+import { closeLabel, closingSoon, eligibilityOf, isRecent, publicUrl, statusOf, urlIdentity, type Observation } from "../lib/domain";
 import { globallyRoutable } from "../lib/public-fetch";
 import { blankObservation, reconcile } from "../lib/reconcile";
 import { accorPostingLinks, chileTrabajosLinks, parseDevpostHackathons, parseMlhEvents, parsePublicPage, parseGetOnBoard, parseStartupFeed, urls } from "../lib/sources";
@@ -939,6 +939,22 @@ test("Últimas 24 h acepta fecha de publicación con o sin hora", () => {
   assert.equal(isRecent("2026-12-09", noon), false);
   assert.equal(isRecent("2026-12-11T00:00:00.000Z", noon), false);
   assert.equal(isRecent(null, noon), false);
+});
+
+test("closingSoon destaca cierres de 7 días y el cierre queda registrado una sola vez", async () => {
+  const base = new Date("2026-12-10T12:00:00.000Z");
+  assert.equal(closingSoon({ ...job, closesAt: "2026-12-13T12:00:00.000Z" }, base), true);
+  assert.equal(closingSoon({ ...job, closesAt: "2026-12-20T12:00:00.000Z" }, base), false);
+  assert.equal(closingSoon({ ...job, closesAt: "2026-12-09T12:00:00.000Z" }, base), false);
+  assert.equal(closeLabel({ closesAt: "2026-12-13T12:00:00.000Z" }, base), "Cierra en 3 días");
+  assert.equal(closeLabel({ closesAt: null }, base), null);
+  const store = new LocalStore(":memory:");
+  await store.update(owner, state => reconcile(state, job, checkedAt).entry);
+  const past = { ...job, closesAt: "2026-12-09T12:00:00.000Z" };
+  await store.update(owner, state => reconcile(state, past, checkedAt).entry);
+  await store.update(owner, state => reconcile(state, past, checkedAt).entry);
+  const labels = (await store.get(owner)).history.map(item => item.label);
+  assert.equal(labels.filter(item => item === "Cerrada").length, 1);
 });
 
 test("la detección rápida corre antes que la verificación amplia y los reintentos van al final", async () => {

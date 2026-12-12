@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { canShare, categories, categoryLabels, cityOf, decisionLabels, eligibilityOf, formatDate, isRecent, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Category, type Entry, type EntryBrief, type Profile, type PsychologyArea, type State } from "../lib/domain";
+import { canShare, categories, categoryLabels, cityOf, closeLabel, closingSoon, decisionLabels, eligibilityOf, formatDate, isRecent, psychologyAreaLabels, psychologyAreaOf, statusLabels, statusOf, type Category, type Entry, type EntryBrief, type Profile, type PsychologyArea, type State } from "../lib/domain";
 import { EntryDetail, type Act } from "./entry-detail";
 
 type Payload = {
@@ -87,7 +87,7 @@ function sourceLabel(entry: Entry) {
   return null;
 }
 
-function EntryTable({ entries, selected, select, residence, now }: { entries: Entry[]; selected: string; select: (entry: string) => void; residence: string; now: Date }) {
+function EntryTable({ entries, selected, select, residence, now, countdown = false }: { entries: Entry[]; selected: string; select: (entry: string) => void; residence: string; now: Date; countdown?: boolean }) {
   if (!entries.length) return <div className="empty">No hay oportunidades con estos filtros. Ajusta la búsqueda o añade un enlace.</div>;
   return <div className="table-wrap"><table>
     <thead><tr><th>Oportunidad</th><th>Ubicación</th><th>Idioma</th><th>Estado</th></tr></thead>
@@ -106,6 +106,7 @@ function EntryTable({ entries, selected, select, residence, now }: { entries: En
         <td>{entry.location ?? "Por confirmar"}{entry.modality && <small>{entry.modality}</small>}</td>
         <td>{entry.language ?? "Por confirmar"}</td>
         <td><span className={"tag " + status}>{statusLabels[status]}</span>
+          {countdown && status === "open" && closeLabel(entry, now) && <small className="excluded">{closeLabel(entry, now)}</small>}
           {eligibilityOf(entry, residence) === "incompatible" && <small className="excluded">Residencia incompatible</small>}
           {entry.decision !== "review" && <small>{decisionLabels[entry.decision]}</small>}</td>
       </tr>;
@@ -273,6 +274,8 @@ export default function Workspace() {
   const activeAgenda = entries.filter(entry => entry.closesAt && statusOf(entry, nowDate) === "open"
     && eligibilityOf(entry, residence) !== "incompatible")
     .sort((a, b) => a.closesAt!.localeCompare(b.closesAt!));
+  const urgentAgenda = activeAgenda.filter(entry => closingSoon(entry, nowDate));
+  const laterAgenda = activeAgenda.filter(entry => !closingSoon(entry, nowDate));
   const navCounts: Partial<Record<View, number>> = {
     inbox: entries.filter(entry => entry.category !== "startup" && entry.decision !== "dismissed").length,
     startups: entries.filter(entry => entry.category === "startup" && entry.decision !== "dismissed").length,
@@ -338,7 +341,13 @@ export default function Workspace() {
             <div className="results-bar muted">Mostrando {results.length} {results.length === 1 ? "oportunidad" : "oportunidades"}</div>
             <EntryTable entries={results} selected={selected} select={setSelected} residence={residence} now={nowDate} />
           </>}
-          {state && view === "agenda" && <EntryTable entries={activeAgenda} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} />}
+          {state && view === "agenda" && <>
+            {!!urgentAgenda.length && <><h2 className="section-title">Cierran en los próximos 7 días</h2>
+              <EntryTable entries={urgentAgenda} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} countdown /></>}
+            {!!laterAgenda.length && <><h2 className="section-title">Otros cierres confirmados</h2>
+              <EntryTable entries={laterAgenda} selected={selected} select={setSelected} residence={state.profile.residence} now={new Date(now)} countdown /></>}
+            {!activeAgenda.length && <p className="empty">Sin cierres confirmados por ahora.</p>}
+          </>}
           {state && view === "history" && <div className="panel"><ul className="ledger">{state.history.map(event => <li key={event.id}><div><button className="row-link" onClick={() => setSelected(event.entryId)}>{event.title}</button><small>{event.label}</small></div><time dateTime={event.at}>{formatDate(event.at)}</time></li>)}</ul>{!state.history.length && <p className="muted">Todavía no hay actividad.</p>}</div>}
           {state && view === "shared" && <>
             <div className="panel stack"><h2>Acceso de colegas</h2>

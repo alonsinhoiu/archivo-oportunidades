@@ -136,6 +136,29 @@ export function isRecent(publishedAt: string | null, now: number) {
   const published = Date.parse(publishedAt);
   return Number.isFinite(published) && published <= now && now - published < STALE_EVIDENCE_MS;
 }
+
+export const CLOSING_SOON_DAYS = 7;
+
+export function daysUntilClose(entry: Pick<Observation, "closesAt">, now: number | Date) {
+  if (!entry.closesAt) return null;
+  const close = Date.parse(entry.closesAt);
+  if (!Number.isFinite(close)) return null;
+  return Math.ceil((close - +new Date(now)) / 86_400_000);
+}
+
+export function closingSoon(entry: Observation, now: Date, days = CLOSING_SOON_DAYS) {
+  if (statusOf(entry, now) !== "open") return false;
+  const left = daysUntilClose(entry, now);
+  return left !== null && left <= days;
+}
+
+export function closeLabel(entry: Pick<Observation, "closesAt">, now: number | Date) {
+  const left = daysUntilClose(entry, now);
+  if (left === null) return null;
+  if (left <= 0) return "Cierra hoy";
+  if (left === 1) return "Cierra mañana";
+  return `Cierra en ${left} días`;
+}
 export const statusLabels = { signal: "Señal en seguimiento", closed: "Cerrada", announced: "Edición anunciada", open: "Abierta", pending: "Por verificar" };
 export function eligibilityOf(entry: Observation, residence: string): Eligibility {
   if (!residence) return "unknown";

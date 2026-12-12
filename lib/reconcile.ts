@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canShare, publicUrl, urlIdentity, type Entry, type Observation, type State } from "./domain";
+import { canShare, publicUrl, statusOf, urlIdentity, type Entry, type Observation, type State } from "./domain";
 
 export function blankObservation(url: string): Observation {
   return {
@@ -60,6 +60,7 @@ export function reconcile(state: State, observation: Observation, at: string) {
     evidence.set(key, source);
   }
   const wasShareable = canShare(found, new Date(at));
+  const wasOpen = statusOf(found, new Date(at)) === "open";
   const before = [found.verification, found.closesAt, found.title, found.canonicalUrl].join("|");
   if (observation.verification !== "pending" || found.verification === "pending") {
     const copy = Object.fromEntries(Object.entries(observation).filter(([, value]) => value !== null));
@@ -75,5 +76,6 @@ export function reconcile(state: State, observation: Observation, at: string) {
   }
   const updated = before !== [found.verification, found.closesAt, found.title, found.canonicalUrl].join("|");
   if (updated) activity(state, found, "Verificación actualizada", at);
+  if (wasOpen && statusOf(found, new Date(at)) === "closed") activity(state, found, "Cerrada", at);
   return { entry: found, added: false, updated };
 }
