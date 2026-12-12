@@ -68,3 +68,7 @@ npm run test:browser
 ```
 
 Las pruebas de navegador usan Chrome local en el puerto 4318 y una base aislada. Las pruebas de PostgreSQL ejecutan la migración en PGlite con los roles del esquema modelados localmente. Las pruebas reproducen los [casos de aceptación](evals/casos-de-aceptacion.md). Consulte [continuidad de desarrollo](docs/continuar.md) para cambiar de herramienta sin rehacer el proyecto.
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).
